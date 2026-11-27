@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useScroll, useTransform } from "framer-motion";
-import Image from "next/image";
+import { Media } from "@/components/shared/media";
 import { useRef } from "react";
 import { Container, EASE, Eyebrow, Lines } from "@/components/shared/primitives";
 import { team } from "./content";
@@ -33,10 +33,9 @@ export function People() {
 
         <motion.div ref={frame} style={{ clipPath: inset }} className="relative mt-12 aspect-[4/3] overflow-hidden md:mt-20 md:aspect-[2/1]">
           <motion.div style={{ y: imageY }} className="absolute -inset-y-[8%] inset-x-0">
-            <Image
+            <Media
               src="/images/team/founder.jpeg"
               alt="Mahek Solanki presenting in front of the Untapd Think Beyond slide"
-              fill
               sizes="100vw"
               className="object-cover object-[50%_40%]"
             />
@@ -64,10 +63,9 @@ export function People() {
               transition={{ duration: 1, ease: EASE, delay: i * 0.06 }}
             >
                 <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-ink/5">
-                  <Image
+                  <Media
                     src={member.img}
                     alt={`Portrait of ${member.name}`}
-                    fill
                     sizes="(min-width: 1024px) 16vw, (min-width: 768px) 33vw, 50vw"
                     className="object-cover grayscale transition-[filter] duration-700 group-hover:grayscale-0"
                     style={{ objectPosition: member.position, transform: `scale(${member.zoom})`, transformOrigin: member.origin }}
