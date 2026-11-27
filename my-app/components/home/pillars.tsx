@@ -1,8 +1,8 @@
 "use client";
 
 import { motion, useScroll, useTransform } from "framer-motion";
-import Image from "next/image";
 import { ReactNode, useRef } from "react";
+import { Media } from "@/components/shared/media";
 import { ArrowLink, Container, Eyebrow, Lines, Reveal, useMedia } from "@/components/shared/primitives";
 import { brandCapabilities, filmOpportunities, filmPosters, filmWork, vcmoScope } from "./content";
 
@@ -121,17 +121,17 @@ export function Pillars() {
             </div>
           </div>
           <figure className="flex min-h-0 flex-col justify-end lg:col-span-5">
-            <div className="relative aspect-[3/2] w-full overflow-hidden rounded-lg bg-paper">
-              <Image
-                src="/images/extracted/page_18_img_1.png"
-                alt="The Kitdor brand identity system: logo, colour, type and packaging"
-                fill
+            <div className="relative aspect-[1680/1483] max-h-[62svh] w-full overflow-hidden rounded-lg max-lg:max-h-none">
+              <Media
+                src="/images/work/kitdor-packaging.webp"
+                alt="Kitdor branded shipping boxes and business cards"
                 sizes="(min-width: 1024px) 40vw, 100vw"
-                className="object-cover object-top"
+                quality={90}
+                className="object-cover"
               />
             </div>
             <figcaption className="mt-2.5 flex justify-between text-xs text-ink/70">
-              <span>Kitdor — brand identity</span>
+              <span>Kitdor — packaging &amp; stationery</span>
               <span>A curated kitchen marketplace</span>
             </figcaption>
           </figure>
@@ -173,7 +173,7 @@ export function Pillars() {
               <Reveal key={poster.src} delay={i * 0.1} className="col-span-3">
                 <figure>
                   <div className="relative aspect-[4/5] max-h-[46svh] w-full overflow-hidden rounded-md bg-white/5 max-lg:max-h-none">
-                    <Image src={poster.src} alt={poster.alt} fill sizes="(min-width: 1024px) 24vw, 50vw" className="object-cover object-top" />
+                    <Media src={poster.src} alt={poster.alt} sizes="(min-width: 1024px) 24vw, 50vw" className="object-cover object-top" />
                   </div>
                   <figcaption className="mt-1.5 text-xs text-white/75">{poster.caption}</figcaption>
                 </figure>
@@ -183,7 +183,7 @@ export function Pillars() {
               <Reveal key={work.src} delay={0.15 + i * 0.08} className="col-span-2">
                 <figure>
                   <div className="relative aspect-[16/10] overflow-hidden rounded-md bg-white/5">
-                    <Image src={work.src} alt={work.alt} fill sizes="(min-width: 1024px) 16vw, 33vw" className="object-cover" />
+                    <Media src={work.src} alt={work.alt} sizes="(min-width: 1024px) 16vw, 33vw" className="object-cover" />
                   </div>
                   <figcaption className="mt-1.5 text-xs text-white/75">{work.caption}</figcaption>
                 </figure>
