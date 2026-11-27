@@ -1,40 +1,53 @@
 "use client";
 
 import { motion, useMotionValueEvent, useScroll, useTransform } from "framer-motion";
-import Image from "next/image";
 import { useRef, useState } from "react";
 import { Brands } from "@/components/home/brands";
 import { RiseLine } from "@/components/shared/horizon-stage";
+import { Media } from "@/components/shared/media";
 import { Accent, PageCta } from "@/components/shared/page-cta";
 import { ArrowLink, Container, Eyebrow, Lines, PillButton, Reveal, ScrubText, useMedia, useReducedMotion } from "@/components/shared/primitives";
 
-const capabilities = [
+const capabilities: {
+  title: string;
+  tag: string;
+  body: string;
+  image: string;
+  alt: string;
+  caption: string;
+  frame: string;
+  tone: "light" | "dark";
+}[] = [
   {
     title: "Brand Identity",
     tag: "Foundation",
     body: "Positioning, messaging, architecture, and visual systems designed to make you unforgettable.",
-    image: "/images/extracted/page_18_img_1.png",
-    alt: "The Kitdor identity system: logo, colour, type and packaging",
-    caption: "Kitdor — brand identity",
+    image: "/images/work/kitdor-packaging.webp",
+    alt: "Kitdor branded shipping boxes and business cards",
+    caption: "Kitdor — packaging & stationery",
     frame: "bg-white",
+    tone: "light",
   },
   {
     title: "Campaigns",
     tag: "Execution",
     body: "Concept to creative to distribution, handled end-to-end for maximum impact.",
-    image: "/images/extracted/page_17_img_2.png",
+    image: "/images/work/tripy-home.webp",
     alt: "The Tripy app on a phone, with the line Travel that feels like you",
     caption: "Tripy — social-first launch",
     frame: "bg-black",
+    tone: "dark",
   },
   {
     title: "Digital Presence",
     tag: "Digital",
     body: "Website, social media, content, and community building that drives loyalty.",
-    image: "/images/extracted/page_23_img_1.png",
-    alt: "The Yalla Haji Instagram profile",
+    image: "/images/work/yallahaji-instagram.webp",
+    alt: "The Yalla Haji Instagram profile: 189 posts and 27K followers",
     caption: "Yalla Haji — community & content",
-    frame: "bg-black",
+    // Matches the screenshot's own background, so the letterbox disappears into it.
+    frame: "bg-[#0d1014]",
+    tone: "dark",
   },
   {
     title: "Growth Marketing",
@@ -44,6 +57,7 @@ const capabilities = [
     alt: "A chart of rising organic traffic for Goready",
     caption: "Goready — organic traffic",
     frame: "bg-white",
+    tone: "light",
   },
 ];
 
@@ -133,7 +147,7 @@ function SystemStory() {
             {capabilities.map((capability, i) => (
               <li key={capability.title}>
                 <div className={`relative aspect-[4/3] overflow-hidden rounded-lg border border-ink/10 ${capability.frame}`}>
-                  <Image src={capability.image} alt={capability.alt} fill sizes="100vw" className="object-contain" />
+                  <Media src={capability.image} alt={capability.alt} tone={capability.tone} sizes="100vw" quality={90} className="object-contain" />
                 </div>
                 <p className="mt-2 text-xs text-ink/70">{capability.caption}</p>
                 <h3 className="mt-5 font-display text-3xl font-medium tracking-[-0.03em]">
@@ -194,7 +208,7 @@ function SystemStory() {
                   key={capability.image}
                   className={`absolute inset-0 transition-[opacity,transform] duration-1000 ease-expo ${capability.frame} ${active === i ? "scale-100 opacity-100" : "scale-[1.04] opacity-0"}`}
                 >
-                  <Image src={capability.image} alt={capability.alt} fill sizes="48vw" className="object-contain" />
+                  <Media src={capability.image} alt={capability.alt} tone={capability.tone} sizes="48vw" quality={90} className="object-contain" />
                 </div>
               ))}
             </div>
@@ -240,7 +254,7 @@ function Result() {
         </dl>
         <Reveal className="mt-14 max-w-4xl md:mt-20">
           <div className="relative aspect-[920/317] overflow-hidden rounded-lg bg-white">
-            <Image src="/images/extracted/page_22_img_2.png" alt="Search Console chart of Mantraa's rising clicks and impressions" fill sizes="(min-width: 896px) 896px, 100vw" className="object-contain" />
+            <Media src="/images/extracted/page_22_img_2.png" alt="Search Console chart of Mantraa's rising clicks and impressions" tone="light" sizes="(min-width: 896px) 896px, 100vw" className="object-contain" />
           </div>
         </Reveal>
         <ArrowLink href="/case-studies" className="mt-8">
