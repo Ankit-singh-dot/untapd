@@ -1,9 +1,10 @@
 "use client";
 
 import { motion, useMotionValue, useScroll, useTransform } from "framer-motion";
-import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { Media } from "@/components/shared/media";
 import { ArrowLink, Container, Eyebrow, Lines, useMedia, useReducedMotion } from "@/components/shared/primitives";
+import { cn } from "@/lib/utils";
 import { cases } from "./content";
 
 function CaseCard({ item, index }: { item: (typeof cases)[number]; index: number }) {
@@ -32,8 +33,8 @@ function CaseCard({ item, index }: { item: (typeof cases)[number]; index: number
           </dl>
         </div>
       </div>
-      <div className="relative aspect-[16/10] bg-black lg:aspect-auto lg:w-[42%]">
-        <Image src={item.image} alt={item.imageAlt} fill sizes="(min-width: 1024px) 30vw, 100vw" className="object-contain p-5 lg:p-8" />
+      <div className={cn("relative aspect-[16/10] bg-black lg:aspect-auto lg:w-[42%]", "frame" in item && item.frame)}>
+        <Media src={item.image} alt={item.imageAlt} tone="dark" sizes="(min-width: 1024px) 30vw, 100vw" quality={90} className="object-contain p-5 lg:p-8" />
       </div>
     </article>
   );
