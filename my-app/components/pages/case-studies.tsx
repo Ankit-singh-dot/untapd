@@ -1,14 +1,14 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import Image from "next/image";
 import { useEffect, useState } from "react";
 import { HorizonStage, RiseLine } from "@/components/shared/horizon-stage";
+import { Media } from "@/components/shared/media";
 import { Accent, PageCta } from "@/components/shared/page-cta";
 import { Container, EASE, Eyebrow, Reveal } from "@/components/shared/primitives";
 import { cn } from "@/lib/utils";
 
-type CaseImage = { src: string; alt: string; ratio: string; className?: string; fit?: "contain" };
+type CaseImage = { src: string; alt: string; ratio: string; className?: string; fit?: "contain"; frame?: string };
 
 const cases: {
   id: string;
@@ -44,8 +44,9 @@ const cases: {
     solution: ["Repositioned Tripy around group travel", "Focused on community-led growth", "Social-first content and influencer collaborations", "Organic brand building"],
     results: ["19 influencers onboarded", "Strong organic social presence", "Built early brand recall", "Scalable content-led growth", "Consistent engagement, zero paid ads"],
     images: [
-      { src: "/images/extracted/page_17_img_1.png", alt: "The Tripy app on two phones", ratio: "aspect-[4/3]", className: "md:col-span-7" },
-      { src: "/images/extracted/page_17_img_2.png", alt: "The Tripy home screen with the line Travel that feels like you", ratio: "aspect-[4/3]", className: "md:col-span-5" },
+      { src: "/images/work/tripy-dashboard.webp", alt: "The Tripy Package partner dashboard, showing booking management", ratio: "aspect-[700/418]", className: "md:col-span-7" },
+      // 6/5 keeps this frame the same height as the dashboard beside it; the phone is contained, so nothing crops.
+      { src: "/images/work/tripy-home.webp", alt: "The Tripy home screen with the line Travel that feels like you", ratio: "aspect-[6/5]", className: "md:col-span-5" },
     ],
   },
   {
@@ -82,7 +83,7 @@ const cases: {
     solution: ["Established Yalla Haji as a trusted category voice"],
     results: ["Grew to 26.7K organic followers in 6 months", "Built a 10K+ pre-launch audience", "Established strong trust and brand recall within the community"],
     images: [
-      { src: "/images/extracted/page_23_img_1.png", alt: "The Yalla Haji Instagram profile", ratio: "aspect-[9/16]", className: "col-span-1 md:col-span-3" },
+      { src: "/images/work/yallahaji-instagram.webp", alt: "The Yalla Haji Instagram profile: 189 posts and 27K followers", ratio: "aspect-[9/16]", className: "col-span-1 md:col-span-3", frame: "bg-[#0d1014]" },
       { src: "/images/extracted/page_23_img_2.jpeg", alt: "A second view of the Yalla Haji Instagram profile", ratio: "aspect-[9/16]", className: "col-span-1 md:col-span-3" },
     ],
   },
@@ -216,8 +217,8 @@ function CaseFile({ item, index }: { item: (typeof cases)[number]; index: number
             viewport={{ once: true, margin: "-8%" }}
             transition={{ duration: 1.2, ease: EASE }}
           >
-            <div className={cn("relative overflow-hidden rounded-[10px] bg-black", image.ratio)}>
-              <Image src={image.src} alt={image.alt} fill sizes="(min-width: 768px) 60vw, 100vw" className="object-contain" />
+            <div className={cn("relative overflow-hidden rounded-[10px] bg-black", image.ratio, image.frame)}>
+              <Media src={image.src} alt={image.alt} tone="dark" sizes="(min-width: 768px) 60vw, 100vw" quality={90} className="object-contain" />
             </div>
           </motion.figure>
         ))}
