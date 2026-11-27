@@ -5,6 +5,7 @@ import Image from "next/image";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { filmOpportunities, filmPosters } from "@/components/home/content";
 import { RiseLine } from "@/components/shared/horizon-stage";
+import { Media } from "@/components/shared/media";
 import { Accent } from "@/components/shared/page-cta";
 import { Container, EASE, Eyebrow, Lines, PillButton, Reveal, ScrubText, useScrollWindow } from "@/components/shared/primitives";
 
@@ -43,7 +44,7 @@ function Hero() {
     <section ref={ref} data-nav="dark" aria-label="In-Film Branding" className="relative h-[170svh] bg-black">
       <div className="sticky top-0 flex h-svh items-center overflow-clip text-white">
         <motion.div aria-hidden style={{ opacity: glow }} className="absolute inset-0">
-          <Image src={filmPosters[0].src} alt="" fill loading="eager" sizes="50vw" className="scale-110 object-cover blur-3xl saturate-150" />
+          <Image src={filmPosters[0].src} alt="" fill loading="eager" sizes="256px" className="scale-110 object-cover blur-3xl saturate-150" />
         </motion.div>
         <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,#000_95%)]" />
 
@@ -124,7 +125,7 @@ function Slate() {
           {filmPosters.map((poster, i) => (
             <motion.figure key={poster.src} style={{ y: i === 0 ? up : down }}>
               <div className="relative aspect-[4/5] overflow-hidden rounded-md bg-white/5">
-                <Image src={poster.src} alt={poster.alt} fill sizes="(min-width: 1024px) 24vw, 50vw" className="object-cover object-top" />
+                <Media src={poster.src} alt={poster.alt} sizes="(min-width: 1024px) 24vw, 50vw" className="object-cover object-top" />
               </div>
               <figcaption className="mt-2 text-xs text-white/80">{poster.caption}</figcaption>
             </motion.figure>
@@ -161,7 +162,7 @@ function Credits() {
         <div className="sticky top-0 h-svh overflow-clip">
           {steps.map((step, i) => (
             <div key={step.image} className={`absolute inset-0 transition-opacity duration-[1.2s] ease-out ${active === i ? "opacity-100" : "opacity-0"}`}>
-              <Image src={step.image} alt="" fill sizes="40vw" className="scale-110 object-cover blur-2xl brightness-75 saturate-150" />
+              <Image src={step.image} alt="" fill sizes="256px" className="scale-110 object-cover blur-2xl brightness-75 saturate-150" />
               <div
                 className={`absolute inset-0 motion-reduce:transition-none ${
                   active === i ? "scale-[1.06] transition-transform duration-[10s] ease-linear" : "scale-100 transition-transform delay-[1.2s] duration-0"
@@ -223,7 +224,7 @@ function OnScreen() {
               transition={{ duration: 1.1, ease: EASE }}
             >
               <div className={`group relative overflow-hidden rounded-lg bg-ink/5 ${work.ratio}`}>
-                <Image src={work.image} alt={work.alt} fill sizes="(min-width: 768px) 55vw, 100vw" className="object-cover transition-transform duration-[1.4s] ease-expo group-hover:scale-[1.03]" />
+                <Media src={work.image} alt={work.alt} sizes="(min-width: 768px) 55vw, 100vw" className="object-cover transition-transform duration-[1.4s] ease-expo group-hover:scale-[1.03]" />
               </div>
               <h3 className="mt-4 font-display text-3xl font-medium tracking-[-0.03em] md:text-4xl">{work.brand}</h3>
               <p className="mt-1.5 max-w-md text-pretty text-base leading-relaxed text-ink/75">{work.body}</p>
