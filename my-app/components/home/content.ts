@@ -87,8 +87,8 @@ export const cases = [
       { value: "19", label: "Influencers onboarded" },
       { value: "Zero", label: "Paid ads" },
     ],
-    image: "/images/extracted/page_17_img_1.png",
-    imageAlt: "The Tripy app shown on two phones",
+    image: "/images/work/tripy-home.webp",
+    imageAlt: "The Tripy home screen with the line Travel that feels like you",
   },
   {
     brand: "Mantraa",
@@ -114,8 +114,10 @@ export const cases = [
       { value: "26.7K", label: "Followers in 6 months" },
       { value: "10K+", label: "Pre-launch audience" },
     ],
-    image: "/images/extracted/page_23_img_1.png",
-    imageAlt: "The Yalla Haji Instagram profile",
+    image: "/images/work/yallahaji-instagram.webp",
+    imageAlt: "The Yalla Haji Instagram profile: 189 posts and 27K followers",
+    // The screenshot's own background, so the padding around it reads as one surface.
+    frame: "bg-[#0d1014]",
   },
   {
     brand: "Goready",
