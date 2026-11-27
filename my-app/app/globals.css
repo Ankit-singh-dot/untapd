@@ -161,7 +161,27 @@ h1, h2, h3, h4, h5, h6 {
   to { transform: rotate(360deg); }
 }
 
+/* Image placeholder: a flat tint of the text colour with a slow light sweep, so it reads on any section. */
+.media-skeleton {
+  overflow: hidden;
+  background-color: color-mix(in oklab, currentColor 7%, transparent);
+}
+
+.media-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, color-mix(in oklab, currentColor 7%, transparent) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: media-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes media-sweep {
+  to { transform: translateX(100%); }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .media-skeleton::after,
   .hero-rise,
   .hero-fade,
   .hero-strike,
