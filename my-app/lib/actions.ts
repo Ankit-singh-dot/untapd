@@ -1,0 +1,376 @@
+"use server";
+
+import { randomBytes } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { requireWorkspaceId } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { toJson } from "@/lib/json";
+import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
+import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
+import { getTimeZone, zoned, POST_TIME } from "@/lib/time";
+import { LAYOUTS, PLATFORMS, type Answers, type Brief, type Plan, type PostDetail, type ScanSummary } from "@/lib/types";
+
+export type Result = { ok: true; message?: string } | { ok: false; error: string };
+
+const line = (max = 200) => z.string().trim().min(1, "Fill in every field marked as needed").max(max);
+const optional = (max = 400) => z.string().trim().max(max).transform((s) => s || null).nullish();
+const whole = z.union([z.literal("").transform(() => null), z.coerce.number().int().min(0).max(1_000_000_000)]).nullish();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date");
+const id = z.string().min(1).max(64);
+
+/** Runs an action for the signed-in workspace and turns thrown errors into a message for the screen. */
+async function run(work: (workspaceId: string) => Promise<string | void>): Promise<Result> {
+  const workspaceId = await requireWorkspaceId();
+  try {
+    const message = await work(workspaceId);
+    revalidatePath("/app", "layout");
+    return { ok: true, message: message ?? undefined };
+  } catch (error) {
+    if (error instanceof z.ZodError) return { ok: false, error: error.issues[0]?.message ?? "Check the form" };
+    // Prisma errors carry query details that should stay in the log.
+    console.error(error);
+    const known = error instanceof Error && !error.constructor.name.startsWith("Prisma");
+    return { ok: false, error: known ? error.message : "That did not save. Try again." };
+  }
+}
+
+const must = (count: number) => {
+  if (!count) throw new Error("That is no longer here. Refresh the page.");
+};
+
+async function context(workspaceId: string) {
+  const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, include: { preferences: true } });
+  const brief = w.brief as unknown as Brief | null;
+  if (!brief) throw new Error("Set up your brand first, so there is something true to write from.");
+  return { w, brief, answers: w.answers as unknown as Answers | null, plan: w.plan as unknown as Plan | null, scan: w.scan as unknown as ScanSummary | null, avoid: w.preferences?.avoidWords ?? [], market: marketRules(w.preferences) };
+}
+
+async function ownAsset(workspaceId: string, assetId?: string | null) {
+  if (!assetId) return null;
+  const asset = await prisma.mediaAsset.findFirst({ where: { id: assetId, brandKit: { workspaceId } }, select: { id: true, description: true, name: true } });
+  if (!asset) throw new Error("That picture is no longer here.");
+  return asset;
+}
+
+// ---- Posts ----
+
+export async function setPostStatus(ids: string[], status: "APPROVED" | "PENDING_REVIEW" | "DRAFT") {
+  return run(async (workspaceId) => {
+    const s = z.enum(["APPROVED", "PENDING_REVIEW", "DRAFT"]).parse(status);
+    const { count } = await prisma.post.updateMany({ where: { workspaceId, id: { in: z.array(id).max(200).parse(ids) }, status: { not: "PUBLISHED" } }, data: { status: s } });
+    must(count);
+  });
+}
+
+export async function updatePost(postId: string, input: { headline: string; overlay: string; body: string; layout: string; assetId: string | null; day: string; time: string; subject?: string; preheader?: string; slides?: string[] }) {
+  return run(async (workspaceId) => {
+    const d = z.object({
+      headline: line(160), overlay: line(120), body: line(12000), layout: z.enum(LAYOUTS), assetId: id.nullable(), day,
+      time: z.string().regex(/^\d{2}:\d{2}$/, "Choose a time"), subject: z.string().max(200).optional(), preheader: z.string().max(200).optional(), slides: z.array(z.string().trim().max(200)).max(8).optional(),
+    }).parse(input);
+    await ownAsset(workspaceId, d.assetId);
+    const post = await prisma.post.findFirst({ where: { id: postId, workspaceId } });
+    if (!post) throw new Error("That post is no longer here.");
+    const detail = { ...((post.detail as PostDetail | null) ?? {}) };
+    if (d.subject !== undefined) detail.subject = d.subject;
+    if (d.preheader !== undefined) detail.preheader = d.preheader;
+    if (d.slides) detail.slides = d.slides.filter(Boolean);
+    await prisma.post.update({ where: { id: postId }, data: { headline: d.headline, overlay: d.overlay, bodyText: d.body, layout: d.layout, assetId: d.assetId, scheduledFor: zoned(d.day, d.time, await getTimeZone()), detail: toJson(detail) } });
+  });
+}
+
+export async function clearChecks(postId: string) {
+  return run(async (workspaceId) => {
+    const post = await prisma.post.findFirst({ where: { id: postId, workspaceId } });
+    if (!post) throw new Error("That post is no longer here.");
+    await prisma.post.update({ where: { id: postId }, data: { detail: toJson({ ...((post.detail as object) ?? {}), checks: [] }) } });
+  });
+}
+
+export async function rewritePost(postId: string, note: string) {
+  return run(async (workspaceId) => {
+    const ask = z.string().trim().min(3, "Say what should change").max(400).parse(note);
+    const { brief, answers, plan, scan, avoid, market } = await context(workspaceId);
+    const post = await prisma.post.findFirst({ where: { id: postId, workspaceId } });
+    if (!post) throw new Error("That post is no longer here.");
+    const old = (post.detail as PostDetail | null) ?? {};
+    const asset = await ownAsset(workspaceId, post.assetId).catch(() => null);
+    const idea: PostIdea = {
+      platform: post.platform === "YOUTUBE" ? "INSTAGRAM" : post.platform,
+      format: post.format === "SHORT_VIDEO" ? "STILL_IMAGE" : post.format,
+      angle: `${post.headline}. Current text: ${post.bodyText.slice(0, 1200)}`,
+      pillar: old.pillar ?? "", proof: brief.proof.findIndex((p) => p.quote === old.sourceQuote) + 1, picture: 0, layout: "band", fromAnswer: old.fromAnswer ?? "", day: 0, opening: 0,
+    };
+    const copy = await writePost({ brief, answers, idea, bigIdea: plan?.idea ?? brief.oneLine, shows: asset?.description ?? undefined, avoid, market, note: ask, siteText: scan?.text ?? "" });
+    await prisma.post.update({ where: { id: postId }, data: { headline: copy.headline, overlay: copy.overlay, bodyText: copy.body, detail: toJson(copy.detail), status: "PENDING_REVIEW" } });
+    return "Rewritten";
+  });
+}
+
+export async function draftPost(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ platform: z.enum(PLATFORMS).exclude(["YOUTUBE"]), format: z.enum(["STILL_IMAGE", "CAROUSEL"]).catch("STILL_IMAGE"), angle: line(600), day, campaignId: optional(64), assetId: optional(64) }).parse(Object.fromEntries(form));
+    const { brief, answers, plan, scan, avoid, market } = await context(workspaceId);
+    const asset = await ownAsset(workspaceId, d.assetId);
+    if (d.campaignId) must(await prisma.campaign.count({ where: { id: d.campaignId, workspaceId } }));
+    const format = d.platform === "EMAIL" ? "EMAIL" : d.platform === "BLOG" ? "BLOG_POST" : d.format;
+    const idea: PostIdea = { platform: d.platform, format, angle: d.angle, pillar: "", proof: 0, picture: 0, layout: asset ? "band" : "type", fromAnswer: "", day: 0, opening: 1 };
+    const copy = await writePost({ brief, answers, idea, bigIdea: plan?.idea ?? brief.oneLine, shows: asset?.description ?? undefined, avoid, market, siteText: `${scan?.text ?? ""} ${d.angle}` });
+    await prisma.post.create({ data: { workspaceId, campaignId: d.campaignId, platform: d.platform, format, headline: copy.headline, overlay: copy.overlay, bodyText: copy.body, layout: idea.layout, assetId: asset?.id, detail: toJson(copy.detail), status: "PENDING_REVIEW", scheduledFor: zoned(d.day, POST_TIME[d.platform], await getTimeZone()) } });
+    return "Draft added to the calendar";
+  });
+}
+
+export async function markPosted(postId: string, url: string) {
+  return run(async (workspaceId) => {
+    const link = z.union([z.literal(""), z.url({ protocol: /^https?$/ })]).parse(url.trim(), { error: () => "Paste the full link to the post, or leave it empty" });
+    must((await prisma.post.updateMany({ where: { id: postId, workspaceId }, data: { status: "PUBLISHED", publishedAt: new Date(), publishedPostUrl: link || null } })).count);
+  });
+}
+
+export async function unpost(postId: string) {
+  return run(async (workspaceId) => must((await prisma.post.updateMany({ where: { id: postId, workspaceId }, data: { status: "APPROVED", publishedAt: null, publishedPostUrl: null } })).count));
+}
+
+export async function deletePost(postId: string): Promise<Result> {
+  const result = await run(async (workspaceId) => must((await prisma.post.deleteMany({ where: { id: postId, workspaceId } })).count));
+  if (result.ok) redirect("/app/calendar");
+  return result;
+}
+
+// ---- Tasks ----
+
+export async function toggleTask(taskId: string, done: boolean) {
+  return run(async (workspaceId) => must((await prisma.task.updateMany({ where: { id: taskId, workspaceId }, data: { doneAt: done ? new Date() : null } })).count));
+}
+export async function addTask(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ title: line(), area: line(30), week: z.coerce.number().int().min(1).max(4) }).parse(Object.fromEntries(form));
+    await prisma.task.create({ data: { workspaceId, ...d } });
+  });
+}
+export async function deleteTask(taskId: string) {
+  return run(async (workspaceId) => must((await prisma.task.deleteMany({ where: { id: taskId, workspaceId } })).count));
+}
+
+// ---- Campaigns and ads ----
+
+export async function createCampaign(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ title: line(120), goal: line(200), idea: optional(400), budget: whole, start: day, end: day }).parse(Object.fromEntries(form));
+    if (d.end < d.start) throw new Error("The end date comes before the start date");
+    const tz = await getTimeZone();
+    await prisma.campaign.create({ data: { workspaceId, title: d.title, goal: d.goal, idea: d.idea, budget: d.budget, status: "active", startDate: zoned(d.start, "00:00", tz), endDate: zoned(d.end, "23:59", tz) } });
+  });
+}
+export async function setCampaign(campaignId: string, data: { status?: string; budget?: string }) {
+  return run(async (workspaceId) => {
+    const d = z.object({ status: z.enum(["active", "done"]).optional(), budget: whole }).parse(data);
+    must((await prisma.campaign.updateMany({ where: { id: campaignId, workspaceId }, data: { status: d.status, ...(d.budget !== undefined ? { budget: d.budget } : {}) } })).count);
+  });
+}
+export async function makeAds(campaignId: string, offer: string) {
+  return run(async (workspaceId) => {
+    const text = z.string().trim().min(5, "Say what you want to advertise").max(400).parse(offer);
+    must(await prisma.campaign.count({ where: { id: campaignId, workspaceId } }));
+    const { brief, answers, avoid, market } = await context(workspaceId);
+    const ads = await writeAds({ brief, answers, offer: text, avoid, market });
+    await prisma.campaign.update({ where: { id: campaignId }, data: { ads: toJson({ ...ads, offer: text }) } });
+  });
+}
+
+// ---- Leads and forms ----
+
+const leadFields = { name: line(120), email: z.union([z.literal("").transform(() => null), z.email("Check the email address")]).nullish(), phone: optional(40), company: optional(120), message: optional(2000) };
+
+export async function addLead(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ ...leadFields, source: optional(80), value: whole }).parse(Object.fromEntries(form));
+    await prisma.lead.create({ data: { workspaceId, ...d, source: d.source ?? "Added by hand" } });
+  });
+}
+export async function updateLead(leadId: string, data: { stage?: string; value?: string; notes?: string; followUp?: string }) {
+  return run(async (workspaceId) => {
+    const d = z.object({ stage: z.enum(["NEW", "CONTACTED", "QUALIFIED", "WON", "LOST"]).optional(), value: whole, notes: z.string().max(4000).optional(), followUp: z.union([z.literal(""), day]).optional() }).parse(data);
+    const followUpAt = d.followUp === undefined ? undefined : d.followUp ? zoned(d.followUp, "09:00", await getTimeZone()) : null;
+    must((await prisma.lead.updateMany({ where: { id: leadId, workspaceId }, data: { stage: d.stage, notes: d.notes, followUpAt, ...(d.value !== undefined ? { value: d.value } : {}) } })).count);
+  });
+}
+export async function deleteLead(leadId: string) {
+  return run(async (workspaceId) => must((await prisma.lead.deleteMany({ where: { id: leadId, workspaceId } })).count));
+}
+
+const code = (n: number) => randomBytes(n).toString("base64url").replace(/[-_]/g, "x").toLowerCase();
+
+export async function createForm(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ title: line(100), intro: line(500), question: optional(160), button: optional(30), assetId: optional(64) }).parse(Object.fromEntries(form));
+    const asset = await ownAsset(workspaceId, d.assetId);
+    const base = d.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "hello";
+    await prisma.leadForm.create({ data: { workspaceId, slug: `${base}-${code(4)}`, title: d.title, intro: d.intro, question: d.question, button: d.button ?? "Send", assetId: asset?.id } });
+  });
+}
+export async function setFormLive(formId: string, isLive: boolean) {
+  return run(async (workspaceId) => must((await prisma.leadForm.updateMany({ where: { id: formId, workspaceId }, data: { isLive: !!isLive } })).count));
+}
+
+/** Public: anyone can send the form, so nothing here trusts the caller. */
+export async function submitLead(slug: string, via: string | null, _: Result | null, form: FormData): Promise<Result> {
+  if (form.get("website_confirm")) return { ok: true }; // Hidden field only bots fill in.
+  const parsed = z.object({ ...leadFields, email: z.email("Check the email address"), answer: optional(1000) }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the form" };
+  const { answer, ...d } = parsed.data;
+  const target = await prisma.leadForm.findFirst({ where: { slug: String(slug), isLive: true } });
+  if (!target) return { ok: false, error: "This form is closed." };
+  const minuteAgo = new Date(Date.now() - 60_000);
+  const recent = await prisma.lead.findMany({ where: { formId: target.id, createdAt: { gt: minuteAgo } }, select: { email: true } });
+  if (recent.some((r) => r.email === d.email)) return { ok: true, message: target.thanks }; // A double tap on the button.
+  if (recent.length >= 20) return { ok: false, error: "Too many messages at once. Try again in a minute." };
+  const link = via ? await prisma.trackedLink.findFirst({ where: { code: String(via), workspaceId: target.workspaceId } }) : null;
+  await prisma.lead.create({
+    data: { workspaceId: target.workspaceId, formId: target.id, linkId: link?.id, ...d, message: [answer && target.question ? `${target.question}\n${answer}` : "", d.message ?? ""].filter(Boolean).join("\n\n") || null, source: link ? link.label : `Form: ${target.title}` },
+  });
+  return { ok: true, message: target.thanks };
+}
+
+// ---- Links ----
+
+export async function createLink(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ label: line(80), url: line(600), source: line(40), medium: line(40), campaign: optional(60) }).parse(Object.fromEntries(form));
+    let url: URL;
+    try {
+      url = /^https?:\/\//.test(d.url) ? new URL(d.url) : new URL(normaliseUrl(d.url));
+    } catch {
+      throw new Error("Check the web address");
+    }
+    const slug = (s: string) => s.toLowerCase().trim().replace(/\s+/g, "-");
+    url.searchParams.set("utm_source", slug(d.source));
+    url.searchParams.set("utm_medium", slug(d.medium));
+    if (d.campaign) url.searchParams.set("utm_campaign", slug(d.campaign));
+    await prisma.trackedLink.create({ data: { workspaceId, code: code(5), label: d.label, destination: url.href, source: d.source, medium: d.medium, campaign: d.campaign } });
+  });
+}
+export async function deleteLink(linkId: string) {
+  return run(async (workspaceId) => must((await prisma.trackedLink.deleteMany({ where: { id: linkId, workspaceId } })).count));
+}
+
+// ---- Competitors and site check ----
+
+async function readSite(address: string, count: number) {
+  let home: ParsedPage;
+  try {
+    home = await readPage(address);
+  } catch {
+    throw new Error(`We could not open ${new URL(address).hostname}. It may be blocking automatic visits.`);
+  }
+  const rest = await Promise.all(pickPages(home.links, home.page.url, count).map((l) => readPage(l).catch(() => null)));
+  return { home, others: rest.filter((p): p is ParsedPage => !!p && p.page.path !== home.page.path) };
+}
+
+export async function addCompetitor(form: FormData) {
+  return run(async (workspaceId) => {
+    const raw = line(300).parse(form.get("url"));
+    let url: string;
+    try {
+      url = normaliseUrl(raw);
+    } catch {
+      throw new Error("Check the web address");
+    }
+    if ((await prisma.competitor.count({ where: { workspaceId } })) >= 8) throw new Error("Eight competitors is the limit. Remove one first.");
+    const { brief } = await context(workspaceId);
+    const { home, others } = await readSite(url, 2);
+    const read = await readCompetitor({ us: brief, url, pages: [home, ...others].map((p) => p.page) });
+    const name = new URL(home.page.url).hostname.replace(/^www\./, "");
+    await prisma.competitor.upsert({ where: { workspaceId_url: { workspaceId, url } }, create: { workspaceId, url, name, read: toJson(read), checkedAt: new Date() }, update: { read: toJson(read), checkedAt: new Date() } });
+  });
+}
+export async function removeCompetitor(competitorId: string) {
+  return run(async (workspaceId) => must((await prisma.competitor.deleteMany({ where: { id: competitorId, workspaceId } })).count));
+}
+
+export async function runAudit() {
+  return run(async (workspaceId) => {
+    const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { websiteUrl: true } });
+    if (!w.websiteUrl) throw new Error("Add your website first, in Brand.");
+    const { home, others } = await readSite(w.websiteUrl, 6);
+    const audit = await auditSite(home, others);
+    await prisma.siteAudit.create({ data: { workspaceId, score: audit.score, findings: toJson(audit.findings), pages: toJson([home, ...others].map(({ page }) => ({ ...page, text: undefined }))) } });
+  });
+}
+
+// ---- Numbers ----
+
+export async function saveMetric(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ date: day, channel: line(40), reach: whole, engagements: whole, spend: whole }).parse(Object.fromEntries(form));
+    const date = new Date(`${d.date}T00:00:00Z`);
+    const values = { reach: d.reach ?? null, engagements: d.engagements ?? null, spend: d.spend ?? null };
+    await prisma.metricEntry.upsert({ where: { workspaceId_date_channel: { workspaceId, date, channel: d.channel } }, create: { workspaceId, date, channel: d.channel, ...values }, update: values });
+  });
+}
+export async function deleteMetric(metricId: string) {
+  return run(async (workspaceId) => must((await prisma.metricEntry.deleteMany({ where: { id: metricId, workspaceId } })).count));
+}
+
+// ---- Brand ----
+
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i, "Colours look like #1a2b3c");
+
+export async function saveBrand(input: { name: string; oneLine: string; audience: string; website: string; palette: string[]; font: string }) {
+  return run(async (workspaceId) => {
+    const d = z.object({ name: line(120), oneLine: line(400), audience: z.string().trim().max(400), website: z.string().trim().max(300), palette: z.array(hex).min(1).max(6), font: z.string().trim().max(40) }).parse(input);
+    const website = d.website ? normaliseUrl(d.website) : null;
+    const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { brief: true } });
+    const brief = w.brief ? { ...(w.brief as object), name: d.name, oneLine: d.oneLine, audience: d.audience } : { name: d.name, oneLine: d.oneLine, audience: d.audience, sells: [], voice: { words: [], sample: "" }, proof: [], gaps: [], questions: [] };
+    const kit = { businessName: d.name, elevatorPitch: d.oneLine, targetAudience: d.audience, palette: d.palette, primaryColor: d.palette[0], fonts: d.font ? [d.font] : [] };
+    await prisma.$transaction([
+      prisma.workspace.update({ where: { id: workspaceId }, data: { name: d.name, websiteUrl: website, brief: toJson(brief) } }),
+      prisma.brandKit.upsert({ where: { workspaceId }, create: { workspaceId, businessType: "Services", ...kit }, update: kit }),
+    ]);
+    return "Saved. New colours show the next time a post is edited.";
+  });
+}
+
+export async function uploadPictures(form: FormData) {
+  return run(async (workspaceId) => {
+    const files = form.getAll("files").filter((f): f is File => f instanceof File && f.size > 0).slice(0, 10);
+    if (!files.length) throw new Error("Choose a picture first");
+    const kit = await prisma.brandKit.findUnique({ where: { workspaceId }, select: { id: true } });
+    if (!kit) throw new Error("Save your brand details first");
+    for (const file of files) {
+      const ready = await prepareImage(Buffer.from(await file.arrayBuffer()), false).catch(() => null);
+      if (!ready) throw new Error(`${file.name} is not a picture we can open`);
+      const name = file.name.replace(/\.\w+$/, "").slice(0, 100);
+      await prisma.mediaAsset.create({ data: { brandKitId: kit.id, name, url: "", fileType: "image/jpeg", tag: "upload", data: new Uint8Array(ready.data), width: ready.width, height: ready.height, description: name } });
+    }
+    return files.length === 1 ? "Picture added" : `${files.length} pictures added`;
+  });
+}
+export async function setPictureArchived(assetId: string, archived: boolean) {
+  return run(async (workspaceId) => must((await prisma.mediaAsset.updateMany({ where: { id: assetId, brandKit: { workspaceId } }, data: { archived: !!archived } })).count));
+}
+
+export async function savePreferences(input: { language: string; avoid: string; locations: string }) {
+  return run(async (workspaceId) => {
+    const split = (s: string) => [...new Set(s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean))].slice(0, 60);
+    const d = z.object({ language: line(40), avoid: z.string().max(3000), locations: z.string().max(1000) }).parse(input);
+    const data = { language: d.language, avoidWords: split(d.avoid), primaryLocations: split(d.locations) };
+    await prisma.contentPreference.upsert({ where: { workspaceId }, create: { workspaceId, ...data }, update: data });
+    return "Saved";
+  });
+}
+
+export async function disconnect(platform: string) {
+  return run(async (workspaceId) => must((await prisma.integration.deleteMany({ where: { workspaceId, platform: z.enum(PLATFORMS).parse(platform) } })).count));
+}
+
+export async function starterForm() {
+  return run(async (workspaceId) => {
+    const { brief } = await context(workspaceId);
+    if (await prisma.leadForm.count({ where: { workspaceId } })) return;
+    await prisma.leadForm.create({ data: { workspaceId, slug: `${brief.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "hello"}-${code(4)}`, title: `Talk to ${brief.name}`, intro: brief.oneLine, question: "What are you trying to get done?" } });
+  });
+}
