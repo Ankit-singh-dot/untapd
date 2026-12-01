@@ -1,0 +1,39 @@
+import { timingSafeEqual } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+import { getWorkspaceId } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import { finishOAuth, isPlatform } from "@/lib/social";
+
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export async function GET(request: NextRequest, { params }: { params: Promise<{ platform: string }> }) {
+  const { platform } = await params;
+  const done = (query: string) => {
+    const response = NextResponse.redirect(new URL(`/app/integrations?${query}`, request.url));
+    response.cookies.set("oauth", "", { path: "/api/auth", maxAge: 0 });
+    return response;
+  };
+  const workspaceId = await getWorkspaceId();
+  if (!workspaceId) return NextResponse.redirect(new URL("/sign-in", request.url));
+  if (!isPlatform(platform)) return done("error=unknown");
+
+  let saved: { platform?: string; state?: string; verifier?: string } = {};
+  try {
+    saved = JSON.parse(request.cookies.get("oauth")?.value ?? "{}");
+  } catch {}
+  const query = request.nextUrl.searchParams;
+  const code = query.get("code");
+  if (query.get("error") || !code) return done(`error=declined&platform=${platform}`);
+  if (saved.platform !== platform || !saved.state || !same(saved.state, query.get("state") ?? "")) return done(`error=expired&platform=${platform}`);
+
+  try {
+    const account = await finishOAuth(platform, code, saved.verifier ?? "");
+    const key = platform.toUpperCase() as "LINKEDIN" | "INSTAGRAM" | "TWITTER" | "FACEBOOK" | "YOUTUBE";
+    const data = { ...account, isConnected: true };
+    await prisma.integration.upsert({ where: { workspaceId_platform: { workspaceId, platform: key } }, create: { workspaceId, platform: key, ...data }, update: data });
+    return done(`connected=${platform}`);
+  } catch (error) {
+    console.error(`${platform} connection failed:`, error instanceof Error ? error.message : error);
+    return done(`error=failed&platform=${platform}`);
+  }
+}
