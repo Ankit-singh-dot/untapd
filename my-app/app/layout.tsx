@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Bricolage_Grotesque, Inter, Newsreader } from "next/font/google";
+import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import { SmoothScroll } from "@/components/ui/smooth-scroll";
 
@@ -26,11 +27,10 @@ export const metadata: Metadata = {
   description: "Strategic Marketing Leadership · Brand Building · Growth Systems",
   icons: {
     icon: [
-      { url: "/favicon.ico" },
-      { url: "/icon.png", type: "image/png" },
+      { url: "/logo.png", type: "image/png" },
     ],
     apple: [
-      { url: "/apple-icon.png" },
+      { url: "/logo.png" },
     ],
   },
 };
@@ -41,13 +41,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="en"
-      className={`${inter.variable} ${bricolage.variable} ${newsreader.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col font-sans">
-        <SmoothScroll>{children}</SmoothScroll>
-      </body>
-    </html>
+    <ClerkProvider>
+      <html
+        lang="en"
+        className={`${inter.variable} ${bricolage.variable} ${newsreader.variable} h-full antialiased`}
+      >
+        <body className="min-h-full flex flex-col font-sans">
+          <SmoothScroll>{children}</SmoothScroll>
+        </body>
+      </html>
+    </ClerkProvider>
   );
 }
