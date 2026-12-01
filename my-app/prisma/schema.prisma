@@ -1,0 +1,596 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Multi-Tenant Workspaces & Users
+model Workspace {
+  id                String              @id @default(cuid())
+  name              String              // e.g. "Ankit's Workspace"
+  slug              String              @unique
+  credits           Int                 @default(150)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  members           WorkspaceMember[]
+  brandKit          BrandKit?
+  preferences       ContentPreference?
+  campaigns         Campaign[]
+  posts             Post[]
+  integrations      Integration[]
+  creditLedger      CreditTransaction[]
+
+  websiteUrl        String?
+  onboardedAt       DateTime?
+  answers           Json?               // Onboarding answers
+  scan              Json?               // Last website read: pages, findings, text used as evidence
+  brief             Json?               // Brand brief, every proof point backed by a site quote
+  plan              Json?               // Big idea, pillars, channel roles, four-week plan
+  goalTarget        Int?                // Enquiries wanted in the next 90 days
+
+  tasks             Task[]
+  links             TrackedLink[]
+  forms             LeadForm[]
+  leads             Lead[]
+  competitors       Competitor[]
+  audits            SiteAudit[]
+  metrics           MetricEntry[]
+
+  weeklyReport      Boolean             @default(false)
+  weeklyReportAt    DateTime?
+  mailboxes         Mailbox[]
+  mailLists         MailList[]
+  sendingDomains    SendingDomain[]
+  contacts          Contact[]
+  mailCampaigns     MailCampaign[]
+
+  @@index([slug])
+}
+
+model User {
+  id                String              @id // Clerk User ID (e.g. user_2...)
+  email             String              @unique
+  fullName          String?
+  avatarUrl         String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  memberships       WorkspaceMember[]
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  CREATOR
+  REVIEWER
+}
+
+model WorkspaceMember {
+  id                String              @id @default(cuid())
+  workspaceId       String
+  userId            String
+  role              Role                @default(CREATOR)
+  createdAt         DateTime            @default(now())
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId])
+  @@index([userId])
+}
+
+// Brand Kit & Media Library (Screenshot 5)
+model BrandKit {
+  id                String              @id @default(cuid())
+  workspaceId       String              @unique
+  businessName      String              // e.g. "The Founders"
+  businessType      String              // "Services", "Local Businesses", "Products"
+  elevatorPitch     String              @db.Text
+  targetAudience    String?             @db.Text
+  brandVoice        String?             @db.Text // Tone, sample writing
+  primaryColor      String?             @default("#042DD1")
+  logoUrl           String?
+  logoData          Bytes?
+  palette           String[]            @default([])
+  fonts             String[]            @default([])
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  mediaItems        MediaAsset[]
+}
+
+model MediaAsset {
+  id                String              @id @default(cuid())
+  brandKitId        String
+  name              String              // "Purav Shah", "Hiresy logo"
+  url               String              @db.Text
+  fileType          String              // "image/png", "image/jpeg"
+  tag               String?             // "site" or "upload"
+  data              Bytes?              // JPEG, longest side 1400px
+  width             Int?
+  height            Int?
+  description       String?             // What is in the picture
+  foundOn           String?             // Page it came from
+  archived          Boolean             @default(false)
+  createdAt         DateTime            @default(now())
+
+  brandKit          BrandKit            @relation(fields: [brandKitId], references: [id], onDelete: Cascade)
+
+  @@index([brandKitId])
+}
+
+// Content Preferences & Guidelines (Screenshot 6)
+model ContentPreference {
+  id                String              @id @default(cuid())
+  workspaceId       String              @unique
+  language          String              @default("English (US)")
+  avoidWords        String[]            // Negative keywords
+  primaryLocations  String[]            // ["India", "United States"]
+  targetAgeMin      Int                 @default(25)
+  targetAgeMax      Int                 @default(44)
+  targetGender      String              @default("All genders")
+  representation    String?             // "Multicultural / Diverse Group"
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+// Campaigns & Strategies (Screenshots 3 & 13)
+enum StrategyType {
+  THOUGHT_LEADERSHIP
+  OFFER_SERVICES
+  EDUCATIONAL
+  QUICK_TIPS
+}
+
+model Campaign {
+  id                String              @id @default(cuid())
+  workspaceId       String
+  title             String              // "Investor-Ready: Confidence for Your Next Pitch"
+  strategy          StrategyType        @default(THOUGHT_LEADERSHIP)
+  startDate         DateTime
+  endDate           DateTime
+  status            String              // "active", "done"
+  goal              String?
+  idea              String?             @db.Text
+  budget            Int?
+  ads               Json?               // Search and social ad copy
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  posts             Post[]
+
+  @@index([workspaceId])
+}
+
+// Posts, Formats, Channels & Approvals (Screenshots 1, 2, 7)
+enum PostFormat {
+  STILL_IMAGE
+  CAROUSEL
+  EMAIL
+  BLOG_POST
+  SHORT_VIDEO
+}
+
+enum PostStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  SCHEDULED
+  PUBLISHED
+  FAILED
+}
+
+enum Platform {
+  INSTAGRAM
+  LINKEDIN
+  TWITTER
+  FACEBOOK
+  YOUTUBE
+  BLOG
+  EMAIL
+}
+
+model Post {
+  id                String              @id @default(cuid())
+  workspaceId       String
+  campaignId        String?
+  format            PostFormat          @default(STILL_IMAGE)
+  platform          Platform            @default(LINKEDIN)
+  headline          String
+  bodyText          String              @db.Text
+  mediaUrls         String[]
+  scheduledFor      DateTime
+  status            PostStatus          @default(PENDING_REVIEW)
+  publishedAt       DateTime?
+  publishedPostUrl  String?
+  analytics         Json?               // Impressions, clicks, engagements
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaign          Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  assetId           String?             // Picture used in the creative
+  layout            String?             // photo | band | split | type
+  overlay           String?             // Words on the picture
+  detail            Json?               // slides, hashtags, subject, cta, why, sourceQuote, howTo, checks
+  linkId            String?
+
+  @@index([workspaceId])
+  @@index([campaignId])
+  @@index([scheduledFor])
+  @@index([status])
+}
+
+// Integrations (Screenshot 4)
+model Integration {
+  id                String              @id @default(cuid())
+  workspaceId       String
+  platform          Platform
+  accountName       String?             // e.g. "@ankitsingh"
+  accessToken       String              @db.Text
+  refreshToken      String?             @db.Text
+  tokenExpiresAt    DateTime?
+  isConnected       Boolean             @default(true)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, platform])
+  @@index([workspaceId])
+}
+
+// Credit Ledger
+model CreditTransaction {
+  id                String              @id @default(cuid())
+  workspaceId       String
+  amount            Int                 // -10 for generation, +100 for refill
+  description       String              // "Campaign generation: Investor-Ready"
+  createdAt         DateTime            @default(now())
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+// ---- Marketing beyond posts ----
+
+model Task {
+  id          String    @id @default(cuid())
+  workspaceId String
+  title       String
+  why         String?   @db.Text
+  area        String    // content, site, leads, email, ads, brand, partners
+  week        Int       @default(1)
+  minutes     Int?
+  doneAt      DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}
+
+model TrackedLink {
+  id          String      @id @default(cuid())
+  workspaceId String
+  code        String      @unique
+  label       String
+  destination String      @db.Text // Includes UTM parameters
+  source      String
+  medium      String
+  campaign    String?
+  createdAt   DateTime    @default(now())
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  clicks      LinkClick[]
+  leads       Lead[]
+
+  @@index([workspaceId])
+}
+
+model LinkClick {
+  id        String      @id @default(cuid())
+  linkId    String
+  referrer  String?
+  device    String?
+  createdAt DateTime    @default(now())
+  link      TrackedLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([linkId, createdAt])
+}
+
+model LeadForm {
+  id          String    @id @default(cuid())
+  workspaceId String
+  slug        String    @unique
+  title       String
+  intro       String    @db.Text
+  question    String?   // One extra question on the form
+  button      String    @default("Send")
+  thanks      String    @default("Thank you. We will reply soon.")
+  assetId     String?
+  isLive      Boolean   @default(true)
+  views       Int       @default(0)
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  leads       Lead[]
+
+  @@index([workspaceId])
+}
+
+enum LeadStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  WON
+  LOST
+}
+
+model Lead {
+  id          String       @id @default(cuid())
+  workspaceId String
+  formId      String?
+  linkId      String?
+  name        String
+  email       String?
+  phone       String?
+  company     String?
+  message     String?      @db.Text
+  source      String       @default("Added by hand")
+  stage       LeadStage    @default(NEW)
+  value       Int?
+  notes       String?      @db.Text
+  followUpAt  DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  form        LeadForm?    @relation(fields: [formId], references: [id], onDelete: SetNull)
+  link        TrackedLink? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, stage])
+}
+
+model Competitor {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  url         String
+  read        Json?     // What their site says, and how to answer it
+  checkedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, url])
+}
+
+model SiteAudit {
+  id          String    @id @default(cuid())
+  workspaceId String
+  score       Int
+  findings    Json
+  pages       Json
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+// Numbers typed in by hand, so results work before any account is connected
+model MetricEntry {
+  id          String    @id @default(cuid())
+  workspaceId String
+  date        DateTime
+  channel     String
+  reach       Int?
+  engagements Int?
+  spend       Int?
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, date, channel])
+}
+
+// ---- Email from the customer's own mailbox ----
+
+model Mailbox {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  email        String
+  fromName     String
+  kind         String    @default("smtp") // google, microsoft, domain, smtp
+  readsReplies Boolean   @default(false)
+  accessToken  String?   @db.Text // Sealed, short-lived
+  accessUntil  DateTime?
+  provider     String
+  smtpHost     String
+  smtpPort     Int
+  imapHost     String?
+  imapPort     Int?
+  username     String
+  secret       String    @db.Text // AES-256-GCM, see lib/mail/vault.ts
+  status       String    @default("ok") // ok, paused, error
+  statusNote   String?   @db.Text
+  dailyCap     Int       @default(100)
+  startedAt    DateTime  @default(now()) // The ramp-up counts from here
+  startHour    Int       @default(9)
+  endHour      Int       @default(18)
+  weekdaysOnly Boolean   @default(true)
+  timeZone     String
+  signature    String    @default("") @db.Text
+  address      String    @default("") // Postal address, required in marketing mail
+  health       Json?
+  imapUid      Int?
+  imapValidity String?
+  lastSyncAt   DateTime?
+  nextSendAt   DateTime  @default(now())
+  leaseUntil   DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaigns    MailCampaign[]
+  messages     MailMessage[]
+  replies      MailReply[]
+  tests        InboxTest[]
+
+  @@unique([workspaceId, email])
+}
+
+model MailList {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  sheetUrl    String?   @db.Text
+  permission  String    // customers, signups, known, chosen
+  fields      String[]  @default([]) // Columns that can be used in a message
+  syncedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contacts    ListContact[]
+  campaigns   MailCampaign[]
+
+  @@index([workspaceId])
+}
+
+model Contact {
+  id          String    @id @default(cuid())
+  workspaceId String
+  email       String
+  name        String?
+  data        Json?
+  status      String    @default("ACTIVE") // ACTIVE, UNSUBSCRIBED, BOUNCED, INVALID
+  note        String?
+  token       String    @unique
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lists       ListContact[]
+  enrollments Enrollment[]
+  messages    MailMessage[]
+  replies     MailReply[]
+
+  @@unique([workspaceId, email])
+  @@index([workspaceId, status])
+}
+
+model ListContact {
+  listId    String
+  contactId String
+  list      MailList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@id([listId, contactId])
+}
+
+model MailCampaign {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  trigger     String    @default("LIST") // LIST, NEW_LEAD, WON, QUIET
+  mailboxId   String?
+  listId      String?
+  steps       Json
+  status      String    @default("DRAFT") // DRAFT, RUNNING, PAUSED, DONE
+  startedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  mailbox     Mailbox?  @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
+  list        MailList? @relation(fields: [listId], references: [id], onDelete: SetNull)
+  enrollments Enrollment[]
+  messages    MailMessage[]
+
+  @@index([workspaceId])
+}
+
+model Enrollment {
+  id         String       @id @default(cuid())
+  campaignId String
+  contactId  String
+  step       Int          @default(0)
+  nextAt     DateTime     @default(now())
+  status     String       @default("ACTIVE") // ACTIVE, DONE, REPLIED, STOPPED
+  campaign   MailCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact    Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  messages   MailMessage[]
+
+  @@unique([campaignId, contactId])
+  @@index([status, nextAt])
+}
+
+model MailMessage {
+  id           String        @id @default(cuid())
+  workspaceId  String
+  mailboxId    String
+  contactId    String?
+  campaignId   String?
+  enrollmentId String?
+  step         Int           @default(0)
+  messageId    String        @unique
+  providerId   String? // The id Google or the sending service gave it
+  threadId     String?
+  replyCode    String?       @unique // Address that brings the answer back here
+  subject      String
+  status       String        // SENDING, SENT, FAILED, BOUNCED
+  error        String?       @db.Text
+  createdAt    DateTime      @default(now())
+  mailbox      Mailbox       @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  contact      Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  campaign     MailCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  enrollment   Enrollment?   @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+
+  @@unique([enrollmentId, step]) // A step is never sent twice to the same person
+  @@index([mailboxId, createdAt])
+  @@index([workspaceId, createdAt])
+}
+
+model MailReply {
+  id         String    @id @default(cuid())
+  workspaceId String
+  mailboxId  String
+  contactId  String?
+  messageId  String
+  fromEmail  String
+  subject    String
+  snippet    String    @db.Text
+  receivedAt DateTime
+  handledAt  DateTime?
+  intent     String? // interested, question, later, no
+  draft      String?   @db.Text // Suggested answer, never sent without a person
+  mailbox    Mailbox   @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  contact    Contact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  @@unique([mailboxId, messageId])
+  @@index([workspaceId, handledAt])
+}
+
+model InboxTest {
+  id        String   @id @default(cuid())
+  mailboxId String
+  sentTo    String
+  landed    String?  // primary, promotions, spam, missing
+  createdAt DateTime @default(now())
+  mailbox   Mailbox  @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@index([mailboxId])
+}
+
+// A domain its owner has proved is theirs, so mail can be sent as them with no password
+model SendingDomain {
+  id          String    @id @default(cuid())
+  workspaceId String
+  domain      String
+  claimed     String?   @unique // Set only once proved, so two workspaces can never both send as one domain
+  serviceId   String
+  token       String
+  records     Json
+  verifiedAt  DateTime?
+  checkedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, domain])
+}

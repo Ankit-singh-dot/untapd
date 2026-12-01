@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["imapflow", "nodemailer", "mailparser"],
+  // Picture uploads in the brand library.
+  experimental: { serverActions: { bodySizeLimit: "10mb" } },
+  // The creative renderer reads these from disk at request time.
+  outputFileTracingIncludes: { "/api/creative/[id]": ["./assets/fonts/*"] },
   images: {
     // AVIF first (roughly 20–30% smaller than WebP), WebP for browsers without it.
     formats: ["image/avif", "image/webp"],

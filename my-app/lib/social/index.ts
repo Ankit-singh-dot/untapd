@@ -1,0 +1,57 @@
+import "server-only";
+import { exchangeFacebookCode, fetchFacebookPages, getFacebookAuthUrl } from "./facebook";
+import { exchangeInstagramCode, getInstagramOAuthUrl } from "./instagram";
+import { exchangeLinkedInCode, fetchLinkedInProfile, getLinkedInAuthUrl } from "./linkedin";
+import { exchangeTwitterCode, generateTwitterAuthUrl, getTwitterCallbackUrl } from "./twitter";
+import { exchangeYouTubeCode, getYouTubeAuthUrl } from "./youtube";
+
+const ENV = { linkedin: "LINKEDIN", instagram: "INSTAGRAM", twitter: "TWITTER", facebook: "FACEBOOK", youtube: "YOUTUBE" } as const;
+export type SocialPlatform = keyof typeof ENV;
+export const SOCIAL_PLATFORMS = Object.keys(ENV) as SocialPlatform[];
+
+export const isPlatform = (value: string): value is SocialPlatform => value in ENV;
+export const isConfigured = (p: SocialPlatform) => !!process.env[`${ENV[p]}_CLIENT_ID`] && !!process.env[`${ENV[p]}_CLIENT_SECRET`];
+
+export function startOAuth(platform: SocialPlatform, state: string): { url: string; verifier?: string } {
+  if (!isConfigured(platform)) throw new Error(`${platform} is not set up`);
+  switch (platform) {
+    case "linkedin": return { url: getLinkedInAuthUrl(state) };
+    case "instagram": return { url: getInstagramOAuthUrl(state) };
+    case "facebook": return { url: getFacebookAuthUrl(state) };
+    case "youtube": return { url: getYouTubeAuthUrl(state) };
+    case "twitter": {
+      const { url, codeVerifier } = generateTwitterAuthUrl(state);
+      return { url, verifier: codeVerifier };
+    }
+  }
+}
+
+const expires = (seconds?: number | null) => (seconds ? new Date(Date.now() + seconds * 1000) : null);
+
+export async function finishOAuth(platform: SocialPlatform, code: string, verifier: string) {
+  switch (platform) {
+    case "linkedin": {
+      const t = await exchangeLinkedInCode(code);
+      const p = await fetchLinkedInProfile(t.access_token);
+      return { accountName: p.name as string, accessToken: t.access_token as string, refreshToken: (t.refresh_token as string) ?? null, tokenExpiresAt: expires(t.expires_in) };
+    }
+    case "instagram": {
+      const t = await exchangeInstagramCode(code);
+      return { accountName: String(t.user_id), accessToken: t.access_token as string, refreshToken: null, tokenExpiresAt: expires(3600) };
+    }
+    case "facebook": {
+      const t = await exchangeFacebookCode(code);
+      const { userProfile, pages } = await fetchFacebookPages(t.access_token);
+      return { accountName: (pages[0]?.name ?? userProfile.name) as string, accessToken: (pages[0]?.access_token ?? t.access_token) as string, refreshToken: null, tokenExpiresAt: expires(t.expires_in) };
+    }
+    case "twitter": {
+      const t = await exchangeTwitterCode(code, verifier, getTwitterCallbackUrl());
+      return { accountName: `@${t.user.username}`, accessToken: t.accessToken, refreshToken: t.refreshToken ?? null, tokenExpiresAt: expires(t.expiresIn) };
+    }
+    case "youtube": {
+      const { tokens, channelName } = await exchangeYouTubeCode(code);
+      if (!tokens.access_token) throw new Error("Google sent no access token");
+      return { accountName: channelName, accessToken: tokens.access_token, refreshToken: tokens.refresh_token ?? null, tokenExpiresAt: tokens.expiry_date ? new Date(tokens.expiry_date) : null };
+    }
+  }
+}

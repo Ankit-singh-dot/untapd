@@ -1,7 +1,6 @@
 "use client";
 
 import { ReactLenis } from "lenis/react";
-import "lenis/dist/lenis.css";
 import { ReactNode, useSyncExternalStore } from "react";
 
 const reducedMotion = "(prefers-reduced-motion: reduce)";
