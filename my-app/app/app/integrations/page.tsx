@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { isConfigured, SOCIAL_PLATFORMS } from "@/lib/social";
 import { PLATFORM_LABEL, type PlatformName } from "@/lib/types";
 
-const ERRORS: Record<string, string> = { declined: "The connection was cancelled.", expired: "That sign-in took too long or came from another browser. Try again.", failed: "The platform refused the connection. Try again.", setup: "This platform has no app keys yet.", unknown: "We do not support that platform." };
+const ERRORS: Record<string, string> = { declined: "The connection was cancelled.", expired: "That sign-in took too long or came from another browser. Try again.", failed: "The platform refused the connection. Check that the app keys on the server are exactly right, then try again.", secret: "The server cannot store sign-ins safely yet. Set MAIL_SECRET where the site is hosted, redeploy, and try again.", setup: "This platform has no app keys yet.", unknown: "We do not support that platform." };
 
 export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ error?: string; connected?: string; platform?: string }> }) {
   const w = await getWorkspace();
