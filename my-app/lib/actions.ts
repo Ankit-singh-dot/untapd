@@ -7,13 +7,13 @@ import { z } from "zod";
 import { requireWorkspaceId } from "@/lib/auth";
 import { renderPostCreative } from "@/lib/creative";
 import { open as unseal } from "@/lib/mail/vault";
-import { LinkedInAuthError, postToLinkedIn } from "@/lib/social/linkedin";
+import { fetchLinkedInStats, LinkedInAccessError, LinkedInAuthError, linkedInStatsEnabled, linkedInUrn, postToLinkedIn } from "@/lib/social/linkedin";
 import { prisma } from "@/lib/prisma";
 import { toJson } from "@/lib/json";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
 import { getTimeZone, zoned, POST_TIME } from "@/lib/time";
-import { LAYOUTS, PLATFORMS, type Answers, type Brief, type Plan, type PostDetail, type ScanSummary } from "@/lib/types";
+import { LAYOUTS, PLATFORMS, type Answers, type Brief, type Plan, type PostDetail, type PostStats, type ScanSummary } from "@/lib/types";
 
 export type Result = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -170,6 +170,59 @@ export async function postNowToLinkedIn(postId: string) {
       if (error instanceof LinkedInAuthError) throw new Error(reconnect);
       throw error;
     }
+  });
+}
+
+const count = z.union([z.literal("").transform(() => undefined), z.coerce.number({ error: "Numbers only, like 1200" }).int("Whole numbers only").min(0).max(1_000_000_000)]).optional();
+
+/** Numbers typed in from the platform. An empty box clears that number. */
+export async function savePostStats(postId: string, form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ views: count, likes: count, comments: count, reposts: count }).parse(Object.fromEntries(form));
+    const post = await prisma.post.findFirst({ where: { id: postId, workspaceId }, select: { status: true } });
+    if (!post) throw new Error("That is no longer here. Refresh the page.");
+    if (post.status !== "PUBLISHED") throw new Error("Mark the post as posted first.");
+    const stats: PostStats = { ...Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)), source: "manual", updatedAt: new Date().toISOString() };
+    await prisma.post.update({ where: { id: postId }, data: { analytics: toJson(stats) } });
+    return "Numbers saved";
+  });
+}
+
+/** Reads fresh numbers from LinkedIn for one post, or for every LinkedIn post out in the last 90 days. */
+export async function refreshLinkedInStats(postId?: string) {
+  return run(async (workspaceId) => {
+    if (!linkedInStatsEnabled()) throw new Error("LinkedIn has not opened post numbers to this app yet. Type them in for now.");
+    const account = await prisma.integration.findFirst({ where: { workspaceId, platform: "LINKEDIN", isConnected: true } });
+    if (!account) throw new Error("Connect LinkedIn in Accounts first.");
+    const reconnect = "Connect LinkedIn again in Accounts, so it can share post numbers.";
+    let token: string;
+    try {
+      token = unseal(account.accessToken, workspaceId);
+    } catch {
+      throw new Error(reconnect);
+    }
+    const posts = await prisma.post.findMany({
+      where: { workspaceId, platform: "LINKEDIN", status: "PUBLISHED", publishedPostUrl: { not: null }, ...(postId ? { id: postId } : { publishedAt: { gte: new Date(Date.now() - 90 * 86_400_000) } }) },
+      select: { id: true, publishedPostUrl: true },
+      take: 40,
+    });
+    let updated = 0;
+    for (const post of posts) {
+      const urn = linkedInUrn(post.publishedPostUrl);
+      if (!urn) continue;
+      try {
+        const numbers = await fetchLinkedInStats(token, urn);
+        if (!Object.keys(numbers).length) continue;
+        const stats: PostStats = { ...numbers, source: "linkedin", updatedAt: new Date().toISOString() };
+        await prisma.post.update({ where: { id: post.id }, data: { analytics: toJson(stats) } });
+        updated++;
+      } catch (error) {
+        if (error instanceof LinkedInAuthError || error instanceof LinkedInAccessError) throw new Error(reconnect);
+        throw error;
+      }
+    }
+    if (!posts.length) return "No LinkedIn posts to update yet";
+    return updated ? `Updated ${updated} ${updated === 1 ? "post" : "posts"}` : "LinkedIn has no numbers for these posts yet. Try again in a few hours.";
   });
 }
 

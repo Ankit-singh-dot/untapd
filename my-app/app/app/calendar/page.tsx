@@ -1,14 +1,34 @@
+import { Check } from "lucide-react";
 import Link from "next/link";
 import { Reveal } from "@/components/app/act";
 import { Dot, PageHead } from "@/components/app/kit";
 import { NewPost } from "@/components/app/new-post";
 import { Creative } from "@/components/app/post-frame";
+import { StatLine } from "@/components/app/stats";
+import { hasNumbers } from "@/lib/numbers";
 import { getWorkspace } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { addDays, dayKey, getTimeZone, zoned } from "@/lib/time";
 import { PLATFORM_LABEL, STATUS_LABEL } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { toView } from "@/lib/view";
+import { toView, type PostView } from "@/lib/view";
+
+/** The picture, with a tick once the post is out. */
+function Thumb({ post }: { post: PostView }) {
+  return (
+    <span className="relative block">
+      <Creative post={post} />
+      {post.status === "PUBLISHED" && <span title="Posted" className="absolute left-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-[#15803d] text-white ring-2 ring-white"><Check aria-hidden className="size-3" strokeWidth={3} /><span className="sr-only">Posted</span></span>}
+    </span>
+  );
+}
+
+/** Posted: its likes and comments. Ready but past its time: a nudge. Otherwise nothing. */
+function After({ post, className }: { post: PostView; className?: string }) {
+  if (post.status === "PUBLISHED") return hasNumbers(post.stats) ? <StatLine stats={post.stats} only={["likes", "comments"]} className={cn("quiet mt-1 text-[0.8125rem]", className)} /> : null;
+  if (post.missed) return <span className={cn("mt-1 block text-[0.8125rem] text-[#b91c1c]", className)}>Time passed. Post it or move it.</span>;
+  return null;
+}
 
 const monthName = (m: string) => new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${m}-01T00:00:00Z`));
 const shift = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
@@ -31,11 +51,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   ]);
   const posts = rows.map((p) => toView(p, tz));
   const inMonth = posts.filter((p) => p.day.startsWith(month));
+  const missed = inMonth.filter((p) => p.missed).length;
 
   return (
     <div>
       <PageHead title={monthName(month)} action={<><Link className="btn btn-line" href={`?month=${shift(month, -1)}`}>Earlier</Link><Link className="btn btn-line" href="/app/calendar">This month</Link><Link className="btn btn-line" href={`?month=${shift(month, 1)}`}>Later</Link></>}>
-        {inMonth.length ? `${inMonth.length} ${inMonth.length === 1 ? "post" : "posts"}, ${inMonth.filter((p) => p.status === "PUBLISHED").length} already out.` : "Nothing planned this month yet."}
+        {inMonth.length ? `${inMonth.length} ${inMonth.length === 1 ? "post" : "posts"}, ${inMonth.filter((p) => p.status === "PUBLISHED").length} already out${missed ? `, ${missed} past ${missed === 1 ? "its" : "their"} time and not posted` : ""}.` : "Nothing planned this month yet."}
       </PageHead>
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <Reveal label="New post" className="w-full max-w-4xl sm:w-auto sm:min-w-0 sm:flex-1"><NewPost day={month === today.slice(0, 7) ? addDays(today, 1) : first} pictures={pictures.map((p) => ({ id: p.id, shows: p.description ?? "" }))} campaigns={campaigns} /></Reveal>
@@ -50,9 +71,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               <span className={cn("num inline-grid size-7 place-items-center text-sm", d === today ? "rounded-full bg-brand text-white" : !d.startsWith(month) && "quiet")}>{Number(d.slice(8))}</span>
               {posts.filter((p) => p.day === d).map((p) => (
                 <Link key={p.id} href={`/app/posts/${p.id}`} className="group mt-1.5 block">
-                  <Creative post={p} />
-                  <span className="mt-1.5 flex items-center gap-1.5 text-[0.8125rem]"><Dot status={p.status} /><span className="num truncate">{PLATFORM_LABEL[p.platform]}, {p.timeLabel}</span></span>
-                  <span className="line-clamp-2 text-[0.8125rem] font-medium leading-snug group-hover:text-brand">{p.headline}</span>
+                  <Thumb post={p} />
+                  <span className="mt-1.5 flex items-center gap-1.5 text-[0.8125rem]"><Dot status={p.missed ? "FAILED" : p.status} /><span className="num truncate">{PLATFORM_LABEL[p.platform]}, {p.timeLabel}</span></span>
+                  <span className={cn("line-clamp-2 text-[0.8125rem] font-medium leading-snug group-hover:text-brand", p.status === "PUBLISHED" && "text-ink/70")}>{p.headline}</span>
+                  <After post={p} />
                 </Link>
               ))}
             </li>
@@ -61,10 +83,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       </div>
       <ol className="lg:hidden">
         {posts.map((p) => (
-          <li key={p.id} className="border-t border-ink/15 py-4"><Link href={`/app/posts/${p.id}`} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-4"><span><Creative post={p} /></span><span><span className="num quiet block text-sm">{p.dayLabel}, {p.timeLabel}</span><span className="block font-medium leading-snug">{p.headline}</span><span className="quiet mt-1 flex items-center gap-2 text-sm"><Dot status={p.status} />{PLATFORM_LABEL[p.platform]}</span></span></Link></li>
+          <li key={p.id} className="border-t border-ink/15 py-4"><Link href={`/app/posts/${p.id}`} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-4"><Thumb post={p} /><span><span className="num quiet block text-sm">{p.dayLabel}, {p.timeLabel}</span><span className="block font-medium leading-snug">{p.headline}</span><span className="quiet mt-1 flex items-center gap-2 text-sm"><Dot status={p.missed ? "FAILED" : p.status} />{PLATFORM_LABEL[p.platform]}, {p.missed ? "not posted" : STATUS_LABEL[p.status]?.toLowerCase()}</span><After post={p} className="text-sm" /></span></Link></li>
         ))}
       </ol>
-      <p className="quiet mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">{["PENDING_REVIEW", "APPROVED", "PUBLISHED"].map((s) => <span key={s} className="flex items-center gap-2"><Dot status={s} />{STATUS_LABEL[s]}</span>)}</p>
+      <p className="quiet mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">{["PENDING_REVIEW", "APPROVED", "PUBLISHED"].map((s) => <span key={s} className="flex items-center gap-2"><Dot status={s} />{STATUS_LABEL[s]}</span>)}<span className="flex items-center gap-2"><Dot status="FAILED" />Time passed, not posted</span><Link href="/app/posted" className="underline underline-offset-4">See how posted ones did</Link></p>
     </div>
   );
 }

@@ -94,3 +94,24 @@ export const HOW_TO: Record<PlatformName, { steps: string[]; when: string; open?
 };
 
 export const STATUS_LABEL: Record<string, string> = { DRAFT: "Draft", PENDING_REVIEW: "To review", APPROVED: "Ready to post", SCHEDULED: "Ready to post", PUBLISHED: "Posted", FAILED: "Failed" };
+
+/** How a post did, stored on Post.analytics. Each number is missing until it is known. */
+export interface PostStats {
+  views?: number;
+  reach?: number;
+  likes?: number;
+  comments?: number;
+  reposts?: number;
+  /** Where the numbers came from: read from the platform, or typed in from it. */
+  source: "linkedin" | "manual";
+  updatedAt: string;
+}
+
+export const STAT_KEYS = ["views", "likes", "comments", "reposts"] as const;
+export const STAT_LABEL: Record<(typeof STAT_KEYS)[number] | "reach", string> = { views: "Views", likes: "Likes", comments: "Comments", reposts: "Reposts", reach: "People reached" };
+
+/** Likes, comments and reposts as a share of views, or null when views are not known. */
+export function engagementRate(s: PostStats | null | undefined) {
+  if (!s?.views) return null;
+  return ((s.likes ?? 0) + (s.comments ?? 0) + (s.reposts ?? 0)) / s.views;
+}
