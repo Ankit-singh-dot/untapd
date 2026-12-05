@@ -5,6 +5,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireWorkspaceId } from "@/lib/auth";
+import { renderPostCreative } from "@/lib/creative";
+import { open as unseal } from "@/lib/mail/vault";
+import { LinkedInAuthError, postToLinkedIn } from "@/lib/social/linkedin";
 import { prisma } from "@/lib/prisma";
 import { toJson } from "@/lib/json";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
@@ -132,6 +135,42 @@ export async function markPosted(postId: string, url: string) {
 
 export async function unpost(postId: string) {
   return run(async (workspaceId) => must((await prisma.post.updateMany({ where: { id: postId, workspaceId }, data: { status: "APPROVED", publishedAt: null, publishedPostUrl: null } })).count));
+}
+
+/** Posts an approved LinkedIn post to the connected profile, with its picture or slides, and marks it as posted. */
+export async function postNowToLinkedIn(postId: string) {
+  return run(async (workspaceId) => {
+    const post = await prisma.post.findFirst({ where: { id: postId, workspaceId } });
+    if (!post) throw new Error("That is no longer here. Refresh the page.");
+    if (post.platform !== "LINKEDIN") throw new Error("This post is not for LinkedIn.");
+    const account = await prisma.integration.findFirst({ where: { workspaceId, platform: "LINKEDIN", isConnected: true } });
+    if (!account) throw new Error("Connect LinkedIn in Accounts first.");
+    const reconnect = "LinkedIn needs you to connect again. Go to Accounts, disconnect LinkedIn and connect it again.";
+    if (account.tokenExpiresAt && account.tokenExpiresAt < new Date()) throw new Error(reconnect);
+    let token: string;
+    try {
+      token = unseal(account.accessToken, workspaceId);
+    } catch {
+      throw new Error(reconnect);
+    }
+
+    // Claimed first, so a second click cannot post it twice.
+    const claimed = await prisma.post.updateMany({ where: { id: postId, workspaceId, status: "APPROVED" }, data: { status: "PUBLISHED", publishedAt: new Date() } });
+    if (!claimed.count) throw new Error(post.status === "PUBLISHED" ? "This post is already out." : "Approve the post first.");
+    try {
+      const detail = (post.detail as PostDetail | null) ?? {};
+      const count = post.format === "CAROUSEL" ? (detail.slides?.length ?? 0) + 1 : 1;
+      const images = await Promise.all(Array.from({ length: count }, async (_, n) => Buffer.from(await (await renderPostCreative(post, workspaceId, n)).arrayBuffer())));
+      const text = [post.bodyText, detail.hashtags?.join(" ")].filter(Boolean).join("\n\n");
+      const url = await postToLinkedIn(token, { text, images, alt: post.overlay || post.headline });
+      await prisma.post.update({ where: { id: postId }, data: { publishedPostUrl: url } });
+      return "Posted to LinkedIn";
+    } catch (error) {
+      await prisma.post.update({ where: { id: postId }, data: { status: "APPROVED", publishedAt: null } });
+      if (error instanceof LinkedInAuthError) throw new Error(reconnect);
+      throw error;
+    }
+  });
 }
 
 export async function deletePost(postId: string): Promise<Result> {

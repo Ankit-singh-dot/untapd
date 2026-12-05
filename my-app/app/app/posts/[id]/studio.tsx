@@ -6,7 +6,7 @@ import { ActButton, Copy, Note, useAct } from "@/components/app/act";
 import { Dot } from "@/components/app/kit";
 import { Pictures } from "@/components/app/new-post";
 import { PostFrame, type FrameBrand } from "@/components/app/post-frame";
-import { clearChecks, deletePost, markPosted, rewritePost, setPostStatus, unpost, updatePost } from "@/lib/actions";
+import { clearChecks, deletePost, markPosted, postNowToLinkedIn, rewritePost, setPostStatus, unpost, updatePost } from "@/lib/actions";
 import { FORMAT_LABEL, HOW_TO, LAYOUTS, pageName, PLATFORM_LABEL, STATUS_LABEL } from "@/lib/types";
 import type { PostView } from "@/lib/view";
 import { cn } from "@/lib/utils";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 const LAYOUT_LABEL = { photo: "Full picture", band: "Picture with words below", split: "Half and half", type: "Words only" } as const;
 const TABS = ["Publish", "Edit", "Why"] as const;
 
-export function Studio({ post, brand, pictures }: { post: PostView; brand: FrameBrand; pictures: { id: string; shows: string }[] }) {
+export function Studio({ post, brand, pictures, linkedIn = null }: { post: PostView; brand: FrameBrand; pictures: { id: string; shows: string }[]; linkedIn?: string | null }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(post.status === "PENDING_REVIEW" ? "Edit" : "Publish");
   const checks = post.detail.checks ?? [];
   return (
@@ -41,7 +41,7 @@ export function Studio({ post, brand, pictures }: { post: PostView; brand: Frame
         <div className="flex justify-center xl:sticky xl:top-10"><PostFrame post={post} brand={brand} /></div>
         <div>
           <div className="mb-6 flex gap-6 border-b border-ink/15">{TABS.map((t) => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={cn("-mb-px cursor-pointer border-b-2 pb-2.5 text-[1.0625rem]", tab === t ? "border-brand font-medium" : "quiet border-transparent")}>{t}</button>)}</div>
-          {tab === "Publish" && <Publish post={post} />}
+          {tab === "Publish" && <Publish post={post} linkedIn={linkedIn} />}
           {tab === "Edit" && <Edit key={post.v} post={post} pictures={pictures} />}
           {tab === "Why" && <Why post={post} />}
         </div>
@@ -50,7 +50,7 @@ export function Studio({ post, brand, pictures }: { post: PostView; brand: Frame
   );
 }
 
-function Publish({ post }: { post: PostView }) {
+function Publish({ post, linkedIn }: { post: PostView; linkedIn: string | null }) {
   const how = HOW_TO[post.platform];
   const [url, setUrl] = useState(post.postedUrl ?? "");
   const { pending, result, act } = useAct();
@@ -58,6 +58,7 @@ function Publish({ post }: { post: PostView }) {
   const slides = post.format === "CAROUSEL" ? (post.detail.slides?.length ?? 0) + 1 : 1;
   return (
     <div className="space-y-8">
+      {post.platform === "LINKEDIN" && <PostToLinkedIn post={post} account={linkedIn} />}
       <div>
         <h2 className="font-sans font-medium">1. Take the {slides > 1 ? "slides" : "picture"} and the words</h2>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -122,6 +123,23 @@ function Why({ post }: { post: PostView }) {
       {d.sourceQuote && <div className="border-t border-ink/15 pt-5"><h2 className="font-sans font-medium">From your site</h2><p className="mt-2 font-serif text-xl italic leading-snug">&ldquo;{d.sourceQuote}&rdquo;</p><p className="quiet mt-1 text-sm">{pageName(d.sourcePage)}</p></div>}
       {d.fromAnswer && <div className="border-t border-ink/15 pt-5"><h2 className="font-sans font-medium">From your answers</h2><p className="mt-1">{d.fromAnswer}</p></div>}
       {d.pillar && <div className="border-t border-ink/15 pt-5"><h2 className="font-sans font-medium">Part of</h2><p className="mt-1">{d.pillar}</p></div>}
+    </div>
+  );
+}
+
+/** One click to post on LinkedIn, once the account is connected and the post approved. The manual steps stay below as a fallback. */
+function PostToLinkedIn({ post, account }: { post: PostView; account: string | null }) {
+  if (post.status === "PUBLISHED") return null;
+  if (!account) return <p className="border-l-4 border-brand bg-white px-4 py-3"><Link href="/app/integrations" className="underline underline-offset-4">Connect LinkedIn</Link> to post this straight from here, or follow the steps below.</p>;
+  if (post.status !== "APPROVED") return <p className="border-l-4 border-brand bg-white px-4 py-3">Approve this post to put it on LinkedIn as {account} in one click.</p>;
+  return (
+    <div className="border-b border-ink/15 pb-8">
+      <h2 className="font-sans font-medium">Post it now</h2>
+      <p className="quiet mt-1 text-[0.9375rem]">Goes out publicly as {account}, with the {post.format === "CAROUSEL" ? "slides" : "picture"} and text shown here.</p>
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <ActButton className="btn btn-main" busy="Posting…" confirm={`Post this to LinkedIn as ${account} now? Everyone will be able to see it.`} run={() => postNowToLinkedIn(post.id)}>Post to LinkedIn</ActButton>
+      </div>
+      <p className="quiet mt-4 text-[0.9375rem]">Or post it yourself:</p>
     </div>
   );
 }

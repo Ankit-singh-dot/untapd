@@ -14,7 +14,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const list = await prisma.integration.findMany({ where: { workspaceId: w.id, isConnected: true }, select: { platform: true, accountName: true } });
   return (
     <div className="max-w-4xl">
-      <PageHead title="Accounts">Nothing here is needed. Every post comes with its pictures, text and steps, and links and forms count results on their own. Connecting saves access for later. It does not post for you yet.</PageHead>
+      <PageHead title="Accounts">Nothing here is needed. Every post comes with its pictures, text and steps, and links and forms count results on their own. Connect LinkedIn to post approved posts in one click. The other accounts only save access for later.</PageHead>
       {error && <p role="alert" className="mb-6 border-l-4 border-[#b91c1c] bg-white px-4 py-3">{ERRORS[error] ?? "That did not work. Try again."}</p>}
       {connected && <p role="status" className="mb-6 border-l-4 border-[#15803d] bg-white px-4 py-3">Connected.</p>}
       <ul>
