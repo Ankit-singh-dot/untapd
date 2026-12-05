@@ -137,13 +137,24 @@ export function Footer() {
             transition={{ duration: 1.6, ease: EASE }}
           />
           <motion.div
-            className="flex justify-between"
+            className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
             initial={{ opacity: 0 }}
             whileInView={{ opacity: 1 }}
             viewport={{ once: true }}
             transition={{ duration: 1, ease: EASE, delay: 0.4 }}
           >
-            <p>© {new Date().getFullYear()} Untapd. All rights reserved.</p>
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-6">
+              <p>© {new Date().getFullYear()} Untapd. All rights reserved.</p>
+              <nav aria-label="Legal">
+                <ul className="flex gap-6">
+                  <li>
+                    <Link href="/privacy" className="underline-offset-4 transition-colors hover:text-white hover:underline">
+                      Privacy Policy
+                    </Link>
+                  </li>
+                </ul>
+              </nav>
+            </div>
             <p>@thinkuntapd</p>
           </motion.div>
         </div>

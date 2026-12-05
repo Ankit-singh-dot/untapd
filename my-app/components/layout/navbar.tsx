@@ -26,8 +26,8 @@ function Wordmark({ className }: { className?: string }) {
 export function Navbar() {
   const pathname = usePathname();
   const lenis = useLenis();
-  // Start matched to the page's hero, so the bar doesn't flash and fade in on load. Only Brand Marketing opens light.
-  const [theme, setTheme] = useState<"light" | "dark" | "solid">(pathname === "/brand-marketing" ? "light" : "dark");
+  // Start matched to the page's hero, so the bar doesn't flash and fade in on load. Brand Marketing and Privacy open light.
+  const [theme, setTheme] = useState<"light" | "dark" | "solid">(pathname === "/brand-marketing" || pathname === "/privacy" ? "light" : "dark");
   const [atTop, setAtTop] = useState(true);
   const [hidden, setHidden] = useState(false);
   const [open, setOpen] = useState(false);
