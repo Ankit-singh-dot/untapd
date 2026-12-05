@@ -27,6 +27,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (query.get("error") || !code) return done(`error=declined&platform=${platform}`);
   if (saved.platform !== platform || !saved.state || !same(saved.state, query.get("state") ?? "")) return done(`error=expired&platform=${platform}`);
 
+  // Checked before LinkedIn is asked, so a missing key is named instead of reported as a refusal.
+  if (Buffer.from(process.env.MAIL_SECRET ?? "", "base64").length !== 32) {
+    console.error(`${platform} connection failed: MAIL_SECRET is missing or is not 32 bytes in base64`);
+    return done(`error=secret&platform=${platform}`);
+  }
+
   try {
     const account = await finishOAuth(platform, code, saved.verifier ?? "");
     const key = platform.toUpperCase() as "LINKEDIN" | "INSTAGRAM" | "TWITTER" | "FACEBOOK" | "YOUTUBE";

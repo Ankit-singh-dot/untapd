@@ -36,9 +36,27 @@ const lookup: net.LookupFunction = (hostname, options, callback) => {
 
 export interface Fetched { status: number; url: string; type: string; body: Buffer; ms: number }
 
+/** Cookies a site sets while redirecting, kept for that one fetch and sent back only to the host that set them. Sign-in checks such as Clerk's loop forever without them. */
+type Jar = Map<string, Map<string, string>>;
+
+function remember(jar: Jar, host: string, setCookie: string[] | undefined) {
+  for (const line of setCookie ?? []) {
+    const pair = line.split(";")[0];
+    const at = pair.indexOf("=");
+    if (at < 1) continue;
+    const name = pair.slice(0, at).trim();
+    const value = pair.slice(at + 1).trim();
+    const cookies = jar.get(host) ?? new Map<string, string>();
+    if (value) cookies.set(name, value);
+    else cookies.delete(name);
+    jar.set(host, cookies);
+  }
+}
+
 export async function safeFetch(
   input: string,
-  { maxBytes = 3_000_000, timeout = 9000, accept = "text/html,*/*;q=0.8", redirects = 5 } = {},
+  { maxBytes = 3_000_000, timeout = 9000, accept = "text/html,*/*;q=0.8", redirects = 8 } = {},
+  jar: Jar = new Map(),
 ): Promise<Fetched> {
   const url = new URL(input);
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only web addresses can be read");
@@ -57,10 +75,12 @@ export async function safeFetch(
           accept,
           "accept-language": "en",
           "accept-encoding": "gzip, deflate, br",
+          ...(jar.get(host)?.size && { cookie: [...jar.get(host)!].map(([k, v]) => `${k}=${v}`).join("; ") }),
         },
       },
       (response) => {
         const status = response.statusCode ?? 0;
+        remember(jar, host, response.headers["set-cookie"]);
         if (status >= 300 && status < 400 && response.headers.location) {
           response.resume();
           clearTimeout(timer);
@@ -111,5 +131,5 @@ export async function safeFetch(
 
   if (typeof result !== "string") return result;
   if (redirects <= 0) throw new Error("The site redirects too many times");
-  return safeFetch(result, { maxBytes, timeout, accept, redirects: redirects - 1 });
+  return safeFetch(result, { maxBytes, timeout, accept, redirects: redirects - 1 }, jar);
 }
