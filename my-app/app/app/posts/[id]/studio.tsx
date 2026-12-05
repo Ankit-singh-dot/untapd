@@ -6,7 +6,10 @@ import { ActButton, Copy, Note, useAct } from "@/components/app/act";
 import { Dot } from "@/components/app/kit";
 import { Pictures } from "@/components/app/new-post";
 import { PostFrame, type FrameBrand } from "@/components/app/post-frame";
-import { clearChecks, deletePost, markPosted, postNowToLinkedIn, rewritePost, setPostStatus, unpost, updatePost } from "@/lib/actions";
+import { ArrowUpRight } from "lucide-react";
+import { Source, StatsForm, StatTiles } from "@/components/app/stats";
+import { clearChecks, deletePost, markPosted, postNowToLinkedIn, refreshLinkedInStats, rewritePost, setPostStatus, unpost, updatePost } from "@/lib/actions";
+import { hasNumbers } from "@/lib/numbers";
 import { FORMAT_LABEL, HOW_TO, LAYOUTS, pageName, PLATFORM_LABEL, STATUS_LABEL } from "@/lib/types";
 import type { PostView } from "@/lib/view";
 import { cn } from "@/lib/utils";
@@ -14,7 +17,7 @@ import { cn } from "@/lib/utils";
 const LAYOUT_LABEL = { photo: "Full picture", band: "Picture with words below", split: "Half and half", type: "Words only" } as const;
 const TABS = ["Publish", "Edit", "Why"] as const;
 
-export function Studio({ post, brand, pictures, linkedIn = null }: { post: PostView; brand: FrameBrand; pictures: { id: string; shows: string }[]; linkedIn?: string | null }) {
+export function Studio({ post, brand, pictures, linkedIn = null, autoStats = false }: { post: PostView; brand: FrameBrand; pictures: { id: string; shows: string }[]; linkedIn?: string | null; autoStats?: boolean }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(post.status === "PENDING_REVIEW" ? "Edit" : "Publish");
   const checks = post.detail.checks ?? [];
   return (
@@ -41,7 +44,7 @@ export function Studio({ post, brand, pictures, linkedIn = null }: { post: PostV
         <div className="flex justify-center xl:sticky xl:top-10"><PostFrame post={post} brand={brand} /></div>
         <div>
           <div className="mb-6 flex gap-6 border-b border-ink/15">{TABS.map((t) => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={cn("-mb-px cursor-pointer border-b-2 pb-2.5 text-[1.0625rem]", tab === t ? "border-brand font-medium" : "quiet border-transparent")}>{t}</button>)}</div>
-          {tab === "Publish" && <Publish post={post} linkedIn={linkedIn} />}
+          {tab === "Publish" && (post.status === "PUBLISHED" ? <Posted post={post} autoStats={autoStats} /> : <Publish post={post} linkedIn={linkedIn} />)}
           {tab === "Edit" && <Edit key={post.v} post={post} pictures={pictures} />}
           {tab === "Why" && <Why post={post} />}
         </div>
@@ -140,6 +143,40 @@ function PostToLinkedIn({ post, account }: { post: PostView; account: string | n
         <ActButton className="btn btn-main" busy="Posting…" confirm={`Post this to LinkedIn as ${account} now? Everyone will be able to see it.`} run={() => postNowToLinkedIn(post.id)}>Post to LinkedIn</ActButton>
       </div>
       <p className="quiet mt-4 text-[0.9375rem]">Or post it yourself:</p>
+    </div>
+  );
+}
+
+/** After it is out: when, where, and how it did. The steps are kept below in case it is posted again somewhere. */
+function Posted({ post, autoStats }: { post: PostView; autoStats: boolean }) {
+  const stats = hasNumbers(post.stats) ? post.stats : null;
+  const [editing, setEditing] = useState(!stats);
+  const auto = autoStats && post.platform === "LINKEDIN" && !!post.postedUrl;
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <div>
+          <h2 className="head-2">Posted</h2>
+          <p className="quiet num mt-1 text-[0.9375rem]">{post.postedLabel ?? `${post.dayLabel}, ${post.timeLabel}`}</p>
+        </div>
+        {post.postedUrl && <a href={post.postedUrl} target="_blank" rel="noreferrer" className="btn btn-line inline-flex items-center gap-1.5">Open on {PLATFORM_LABEL[post.platform]}<ArrowUpRight aria-hidden className="size-4" /></a>}
+      </div>
+
+      <div className="space-y-3">
+        {stats ? <StatTiles stats={stats} /> : <p className="border-l-4 border-[#d97706] bg-white px-4 py-3 text-[0.9375rem]">No numbers yet. {auto ? "Update from LinkedIn, or copy" : "Copy"} them from the post, so you can see which posts people respond to.</p>}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          {stats && <Source stats={stats} />}
+          {auto && <ActButton className="btn btn-text text-[0.9375rem]" busy="Updating…" run={() => refreshLinkedInStats(post.id)}>Update from LinkedIn</ActButton>}
+          {stats && <button type="button" className="btn btn-text text-[0.9375rem]" aria-expanded={editing} onClick={() => setEditing(!editing)}>{editing ? "Close" : "Type in numbers"}</button>}
+          <Link href="/app/posted" className="btn btn-text text-[0.9375rem]">Compare with other posts</Link>
+        </div>
+        {editing && <div className="sheet arrive p-4 sm:p-5"><StatsForm postId={post.id} stats={post.stats} onDone={() => stats && setEditing(false)} /></div>}
+      </div>
+
+      <details className="border-t border-ink/15 pt-5">
+        <summary className="cursor-pointer font-medium">Picture, text and link</summary>
+        <div className="mt-6"><Publish post={post} linkedIn={null} /></div>
+      </details>
     </div>
   );
 }

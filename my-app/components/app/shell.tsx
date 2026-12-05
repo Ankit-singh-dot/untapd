@@ -12,7 +12,7 @@ const NAV: { group: string; items: { href: string; label: string; also?: string 
   { group: "", items: [{ href: "/app", label: "Today" }, { href: "/app/plan", label: "Plan" }] },
   { group: "Make", items: [{ href: "/app/calendar", label: "Calendar", also: "/app/posts" }, { href: "/app/approvals", label: "Review" }, { href: "/app/campaigns", label: "Campaigns and ads" }] },
   { group: "Sell", items: [{ href: "/app/leads", label: "Leads" }, { href: "/app/mail", label: "Email" }, { href: "/app/links", label: "Links" }] },
-  { group: "Learn", items: [{ href: "/app/insights", label: "Results" }, { href: "/app/seo", label: "Site check" }, { href: "/app/competitors", label: "Competitors" }] },
+  { group: "Learn", items: [{ href: "/app/posted", label: "Posted" }, { href: "/app/insights", label: "Results" }, { href: "/app/seo", label: "Site check" }, { href: "/app/competitors", label: "Competitors" }] },
   { group: "Set up", items: [{ href: "/app/brand-kit", label: "Brand" }, { href: "/app/content-preferences", label: "Writing rules" }, { href: "/app/integrations", label: "Accounts" }] },
 ];
 
