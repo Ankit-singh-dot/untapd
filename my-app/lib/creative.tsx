@@ -4,7 +4,8 @@ import path from "node:path";
 import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { hexToHsl } from "@/lib/site";
-import type { LAYOUTS } from "@/lib/types";
+import { prisma } from "@/lib/prisma";
+import { LAYOUTS } from "@/lib/types";
 
 type Layout = (typeof LAYOUTS)[number];
 type Font = { name: string; data: ArrayBuffer; weight: 400 | 600; style: "normal" };
@@ -151,4 +152,28 @@ export async function renderCreative(c: CreativeInput) {
     );
   }
   return new ImageResponse(body, { width, height, fonts: await brandFont(c.font) });
+}
+
+/** A post's picture, or one slide of it (n = 0 is the cover), exactly as the download button gives it. */
+export async function renderPostCreative(
+  post: { platform: CreativeInput["platform"]; layout: string | null; overlay: string | null; headline: string; assetId: string | null; detail: unknown },
+  workspaceId: string,
+  n = 0,
+) {
+  const [kit, asset] = await Promise.all([
+    prisma.brandKit.findUnique({ where: { workspaceId }, select: { businessName: true, palette: true, primaryColor: true, fonts: true } }),
+    post.assetId ? prisma.mediaAsset.findFirst({ where: { id: post.assetId, brandKit: { workspaceId } }, select: { data: true } }) : null,
+  ]);
+  const slides = (post.detail as { slides?: string[] } | null)?.slides ?? [];
+  const slide = n > 0 && slides[n - 1] ? { text: slides[n - 1], n: n + 1, of: slides.length + 1 } : undefined;
+  return renderCreative({
+    platform: post.platform,
+    layout: LAYOUTS.find((l) => l === post.layout) ?? "band",
+    overlay: post.overlay || post.headline,
+    name: kit?.businessName ?? "",
+    palette: kit?.palette.length ? kit.palette : [kit?.primaryColor ?? "#1a1a1a"],
+    font: kit?.fonts[0],
+    photo: asset?.data ? Buffer.from(asset.data) : null,
+    slide,
+  });
 }

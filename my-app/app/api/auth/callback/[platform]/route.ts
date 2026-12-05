@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { getWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { seal } from "@/lib/mail/vault";
 import { finishOAuth, isPlatform } from "@/lib/social";
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -29,7 +30,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const account = await finishOAuth(platform, code, saved.verifier ?? "");
     const key = platform.toUpperCase() as "LINKEDIN" | "INSTAGRAM" | "TWITTER" | "FACEBOOK" | "YOUTUBE";
-    const data = { ...account, isConnected: true };
+    // Tokens are stored sealed to this workspace, like mailbox passwords.
+    const data = { ...account, accessToken: seal(account.accessToken, workspaceId), refreshToken: account.refreshToken ? seal(account.refreshToken, workspaceId) : null, isConnected: true };
     await prisma.integration.upsert({ where: { workspaceId_platform: { workspaceId, platform: key } }, create: { workspaceId, platform: key, ...data }, update: data });
     return done(`connected=${platform}`);
   } catch (error) {
