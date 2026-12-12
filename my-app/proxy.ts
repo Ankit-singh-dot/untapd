@@ -1,6 +1,13 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
 // Public marketing pages, auth, tracked links and enquiry forms
+
+
+
+
+
+
+
 const isPublicRoute = createRouteMatcher([
   "/",
   "/sign-in(.*)",
