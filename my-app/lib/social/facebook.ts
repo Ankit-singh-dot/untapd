@@ -32,10 +32,15 @@ export const getFacebookAuthUrl = (state: string) => {
   const params = new URLSearchParams({ client_id: clientId, redirect_uri: getFacebookCallbackUrl(), state, response_type: "code" });
   // Business apps sign in with "Facebook Login for Business": a saved configuration names the permissions.
   const configId = process.env.FACEBOOK_CONFIG_ID;
-  if (configId) params.set("config_id", configId);
-  else params.set("scope", FACEBOOK_SCOPES.join(","));
-  // Asks again for anything the person unticked last time.
-  params.set("auth_type", "rerequest");
+  if (configId) {
+    // The same shape as the login link Meta makes for a configuration. auth_type does not go with config_id: Meta shows only "Sorry, something went wrong".
+    params.set("config_id", configId);
+    params.set("override_default_response_type", "true");
+  } else {
+    params.set("scope", FACEBOOK_SCOPES.join(","));
+    // Asks again for anything the person unticked last time.
+    params.set("auth_type", "rerequest");
+  }
   return `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${params}`;
 };
 
@@ -72,7 +77,11 @@ export const exchangeFacebookCode = async (code: string) => {
   const long = new URL(`${GRAPH}/oauth/access_token`);
   long.search = new URLSearchParams({ grant_type: "fb_exchange_token", client_id: clientId, client_secret: clientSecret, fb_exchange_token: access_token }).toString();
   const second = await fetch(long);
-  if (!second.ok) throw new Error(`Failed to get a lasting Facebook token: ${await second.text()}`);
+  // Business tokens from a configuration cannot be swapped, and already last; keep the first one.
+  if (!second.ok) {
+    console.warn("Facebook kept the first token:", await second.text());
+    return { access_token };
+  }
   return (await second.json()) as { access_token: string; expires_in?: number };
 };
 
