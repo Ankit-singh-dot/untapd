@@ -3,8 +3,9 @@ export const GRAPH_VERSION = process.env.META_GRAPH_VERSION || "v24.0";
 const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
 
 /**
- * Everything the app asks for: posting and reading the Page, its comments and numbers, and running ads.
- * These must match what is added under the app's use cases, or Meta refuses the sign-in.
+ * Everything the app asks for: posting to the Page, its comments and numbers, and running ads.
+ * Meta refuses the whole sign-in if one of these is not offered to the app. Business apps do not offer
+ * pages_read_user_content, read_insights or pages_manage_ads: Page numbers come with pages_read_engagement.
  */
 export const FACEBOOK_SCOPES = [
   "public_profile",
@@ -12,9 +13,6 @@ export const FACEBOOK_SCOPES = [
   "pages_manage_posts",
   "pages_read_engagement",
   "pages_manage_engagement",
-  "pages_read_user_content",
-  "read_insights",
-  "pages_manage_ads",
   "ads_management",
   "ads_read",
   "business_management",
