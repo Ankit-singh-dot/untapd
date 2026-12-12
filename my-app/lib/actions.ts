@@ -9,6 +9,7 @@ import { renderPostCreative } from "@/lib/creative";
 import { open as unseal } from "@/lib/mail/vault";
 import { fetchLinkedInStats, LinkedInAccessError, LinkedInAuthError, linkedInStatsEnabled, linkedInUrn, postToLinkedIn } from "@/lib/social/linkedin";
 import { prisma } from "@/lib/prisma";
+import type { FacebookDetails } from "@/lib/social";
 import { toJson } from "@/lib/json";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
@@ -457,6 +458,34 @@ export async function savePreferences(input: { language: string; avoid: string; 
 
 export async function disconnect(platform: string) {
   return run(async (workspaceId) => must((await prisma.integration.deleteMany({ where: { workspaceId, platform: z.enum(PLATFORMS).parse(platform) } })).count));
+}
+
+async function facebookAccount(workspaceId: string) {
+  const account = await prisma.integration.findFirst({ where: { workspaceId, platform: "FACEBOOK", isConnected: true }, select: { id: true, details: true } });
+  if (!account?.details) throw new Error("Connect Facebook in Accounts first.");
+  return { id: account.id, details: account.details as FacebookDetails };
+}
+
+/** Posts go to this Page from now on. Its token was saved, sealed, when Facebook was connected. */
+export async function chooseFacebookPage(pageId: string) {
+  return run(async (workspaceId) => {
+    const { id: rowId, details } = await facebookAccount(workspaceId);
+    const page = details.pages.find((p) => p.id === id.parse(pageId));
+    if (!page) throw new Error("That Page is not part of this sign-in. Connect Facebook again and tick it.");
+    await prisma.integration.update({ where: { id: rowId }, data: { accountId: page.id, accountName: page.name, accessToken: page.token } });
+    return `Posting to ${page.name}`;
+  });
+}
+
+/** Ads are made and read in this ad account. */
+export async function chooseAdAccount(adAccountId: string) {
+  return run(async (workspaceId) => {
+    const { id: rowId, details } = await facebookAccount(workspaceId);
+    const ad = details.adAccounts.find((a) => a.id === id.parse(adAccountId));
+    if (!ad) throw new Error("That ad account is not part of this sign-in. Connect Facebook again and tick it.");
+    await prisma.integration.update({ where: { id: rowId }, data: { details: toJson({ ...details, adAccountId: ad.id }) } });
+    return `Ads will use ${ad.name}`;
+  });
 }
 
 export async function starterForm() {
