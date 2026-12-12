@@ -1,6 +1,6 @@
 import "server-only";
 import { exchangeFacebookCode, fetchFacebookAccess, getFacebookAuthUrl, type AdAccount } from "./facebook";
-import { exchangeInstagramCode, fetchInstagramProfile, getInstagramOAuthUrl } from "./instagram";
+import { exchangeInstagramCode, fetchInstagramProfile, finishInstagramUnified, getInstagramOAuthUrl, getInstagramUnifiedUrl, instagramUnified } from "./instagram";
 import { exchangeLinkedInCode, fetchLinkedInProfile, getLinkedInAuthUrl } from "./linkedin";
 import { exchangeTwitterCode, generateTwitterAuthUrl, getTwitterCallbackUrl } from "./twitter";
 import { exchangeYouTubeCode, getYouTubeAuthUrl } from "./youtube";
@@ -10,13 +10,15 @@ export type SocialPlatform = keyof typeof ENV;
 export const SOCIAL_PLATFORMS = Object.keys(ENV) as SocialPlatform[];
 
 export const isPlatform = (value: string): value is SocialPlatform => value in ENV;
-export const isConfigured = (p: SocialPlatform) => !!process.env[`${ENV[p]}_CLIENT_ID`] && !!process.env[`${ENV[p]}_CLIENT_SECRET`];
+const hasKeys = (prefix: string) => !!process.env[`${prefix}_CLIENT_ID`] && !!process.env[`${prefix}_CLIENT_SECRET`];
+/** Instagram with Unified Login uses the Facebook app's keys and its own configuration. */
+export const isConfigured = (p: SocialPlatform) => (p === "instagram" && instagramUnified() ? hasKeys("FACEBOOK") : hasKeys(ENV[p]));
 
 export function startOAuth(platform: SocialPlatform, state: string): { url: string; verifier?: string } {
   if (!isConfigured(platform)) throw new Error(`${platform} is not set up`);
   switch (platform) {
     case "linkedin": return { url: getLinkedInAuthUrl(state) };
-    case "instagram": return { url: getInstagramOAuthUrl(state) };
+    case "instagram": return { url: instagramUnified() ? getInstagramUnifiedUrl(state) : getInstagramOAuthUrl(state) };
     case "facebook": return { url: getFacebookAuthUrl(state) };
     case "youtube": return { url: getYouTubeAuthUrl(state) };
     case "twitter": {
@@ -33,6 +35,7 @@ export type FacebookDetails = { pages: { id: string; name: string; token: string
 
 /** Thrown when someone signs in to Facebook but allows no Page. */
 export class NoPagesError extends Error {}
+export { NoInstagramError } from "./instagram";
 
 type Linked = { accountName: string; accessToken: string; refreshToken: string | null; tokenExpiresAt: Date | null; accountId?: string; details?: FacebookDetails };
 
@@ -45,6 +48,7 @@ export async function finishOAuth(platform: SocialPlatform, code: string, verifi
       return { accountName: p.name as string, accessToken: t.access_token as string, refreshToken: (t.refresh_token as string) ?? null, tokenExpiresAt: expires(t.expires_in) };
     }
     case "instagram": {
+      if (instagramUnified()) return { ...(await finishInstagramUnified(code)), refreshToken: null };
       const t = await exchangeInstagramCode(code);
       const p = await fetchInstagramProfile(t.access_token);
       return { accountName: `@${p.username}`, accountId: p.user_id ?? p.id, accessToken: t.access_token, refreshToken: null, tokenExpiresAt: expires(t.expires_in) };
