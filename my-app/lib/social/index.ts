@@ -1,5 +1,5 @@
 import "server-only";
-import { exchangeFacebookCode, fetchFacebookPages, getFacebookAuthUrl } from "./facebook";
+import { exchangeFacebookCode, fetchFacebookAccess, getFacebookAuthUrl, type AdAccount } from "./facebook";
 import { exchangeInstagramCode, getInstagramOAuthUrl } from "./instagram";
 import { exchangeLinkedInCode, fetchLinkedInProfile, getLinkedInAuthUrl } from "./linkedin";
 import { exchangeTwitterCode, generateTwitterAuthUrl, getTwitterCallbackUrl } from "./twitter";
@@ -28,7 +28,16 @@ export function startOAuth(platform: SocialPlatform, state: string): { url: stri
 
 const expires = (seconds?: number | null) => (seconds ? new Date(Date.now() + seconds * 1000) : null);
 
-export async function finishOAuth(platform: SocialPlatform, code: string, verifier: string) {
+/** What is kept for a Facebook sign-in. Page tokens are sealed; the person's own token sits in refreshToken, for ads. */
+export type FacebookDetails = { pages: { id: string; name: string; token: string }[]; adAccounts: AdAccount[]; adAccountId: string | null; allowed: string[] };
+
+/** Thrown when someone signs in to Facebook but allows no Page. */
+export class NoPagesError extends Error {}
+
+type Linked = { accountName: string; accessToken: string; refreshToken: string | null; tokenExpiresAt: Date | null; accountId?: string; details?: FacebookDetails };
+
+/** `lock` seals a token to the workspace, for tokens kept inside details. */
+export async function finishOAuth(platform: SocialPlatform, code: string, verifier: string, lock: (token: string) => string): Promise<Linked> {
   switch (platform) {
     case "linkedin": {
       const t = await exchangeLinkedInCode(code);
@@ -41,8 +50,17 @@ export async function finishOAuth(platform: SocialPlatform, code: string, verifi
     }
     case "facebook": {
       const t = await exchangeFacebookCode(code);
-      const { userProfile, pages } = await fetchFacebookPages(t.access_token);
-      return { accountName: (pages[0]?.name ?? userProfile.name) as string, accessToken: (pages[0]?.access_token ?? t.access_token) as string, refreshToken: null, tokenExpiresAt: expires(t.expires_in) };
+      const { user, pages, adAccounts, allowed } = await fetchFacebookAccess(t.access_token);
+      if (!pages.length) throw new NoPagesError(`${user.name} allowed no Facebook Page`);
+      const page = pages[0];
+      const details: FacebookDetails = {
+        pages: pages.map((p) => ({ id: p.id, name: p.name, token: lock(p.access_token) })),
+        adAccounts,
+        adAccountId: adAccounts.length === 1 ? adAccounts[0].id : null,
+        allowed,
+      };
+      // Long-lived user tokens can report no expiry; Meta's own limit is 60 days.
+      return { accountName: page.name, accountId: page.id, accessToken: page.access_token, refreshToken: t.access_token, tokenExpiresAt: expires(t.expires_in ?? 60 * 86_400), details };
     }
     case "twitter": {
       const t = await exchangeTwitterCode(code, verifier, getTwitterCallbackUrl());
