@@ -49,8 +49,9 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
           return (
             <li key={p} className="flex flex-wrap items-center justify-between gap-4 border-t border-ink/15 py-5">
               <div><p className="text-lg font-medium">{PLATFORM_LABEL[key]}</p><p className="quiet text-[0.9375rem]">{on ? `Connected as ${on.accountName ?? "your account"}` : isConfigured(p) ? "Not connected" : `Not available until ${key}_CLIENT_ID and ${key}_CLIENT_SECRET are set`}</p></div>
-              {on ? <div className="flex gap-3">{p === "facebook" && <a className="btn btn-line" href={`/api/auth/connect/${p}`}>Reconnect</a>}<ActButton run={disconnect.bind(null, key)} confirm={`Disconnect ${PLATFORM_LABEL[key]}?`}>Disconnect</ActButton></div> : isConfigured(p) ? <a className="btn btn-line" href={`/api/auth/connect/${p}`}>Connect</a> : null}
+              {on ? <div className="flex gap-3">{(p === "facebook" || p === "instagram") && <a className="btn btn-line" href={`/api/auth/connect/${p}`}>Reconnect</a>}<ActButton run={disconnect.bind(null, key)} confirm={`Disconnect ${PLATFORM_LABEL[key]}?`}>Disconnect</ActButton></div> : isConfigured(p) ? <a className="btn btn-line" href={`/api/auth/connect/${p}`}>Connect</a> : null}
               {on && p === "facebook" && on.details ? <FacebookChoices accountId={on.accountId} details={on.details as FacebookDetails} expires={on.tokenExpiresAt} /> : null}
+              {on && p === "instagram" && on.tokenExpiresAt ? <p className="quiet w-full text-[0.9375rem]">Signed in until {day(on.tokenExpiresAt)}. Reconnect before then.</p> : null}
             </li>
           );
         })}
