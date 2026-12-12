@@ -236,6 +236,8 @@ model Integration {
   workspaceId       String
   platform          Platform
   accountName       String?             // e.g. "@ankitsingh"
+  accountId         String?             // The Page, Instagram account or profile posts go to
+  details           Json?               // Facebook: pages (tokens sealed), adAccounts, adAccountId, allowed permissions
   accessToken       String              @db.Text
   refreshToken      String?             @db.Text
   tokenExpiresAt    DateTime?
