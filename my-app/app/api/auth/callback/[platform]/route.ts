@@ -4,7 +4,7 @@ import { getWorkspaceId } from "@/lib/auth";
 import { toJson } from "@/lib/json";
 import { prisma } from "@/lib/prisma";
 import { seal } from "@/lib/mail/vault";
-import { finishOAuth, isPlatform, NoPagesError } from "@/lib/social";
+import { finishOAuth, isPlatform, NoInstagramError, NoPagesError } from "@/lib/social";
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -43,6 +43,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return done(`connected=${platform}`);
   } catch (error) {
     if (error instanceof NoPagesError) return done(`error=nopages&platform=${platform}`);
+    if (error instanceof NoInstagramError) return done(`error=noinstagram&platform=${platform}`);
     console.error(`${platform} connection failed:`, error instanceof Error ? error.message : error);
     return done(`error=failed&platform=${platform}`);
   }
