@@ -1,6 +1,6 @@
 import "server-only";
 import { exchangeFacebookCode, fetchFacebookAccess, getFacebookAuthUrl, type AdAccount } from "./facebook";
-import { exchangeInstagramCode, getInstagramOAuthUrl } from "./instagram";
+import { exchangeInstagramCode, fetchInstagramProfile, getInstagramOAuthUrl } from "./instagram";
 import { exchangeLinkedInCode, fetchLinkedInProfile, getLinkedInAuthUrl } from "./linkedin";
 import { exchangeTwitterCode, generateTwitterAuthUrl, getTwitterCallbackUrl } from "./twitter";
 import { exchangeYouTubeCode, getYouTubeAuthUrl } from "./youtube";
@@ -46,7 +46,8 @@ export async function finishOAuth(platform: SocialPlatform, code: string, verifi
     }
     case "instagram": {
       const t = await exchangeInstagramCode(code);
-      return { accountName: String(t.user_id), accessToken: t.access_token as string, refreshToken: null, tokenExpiresAt: expires(3600) };
+      const p = await fetchInstagramProfile(t.access_token);
+      return { accountName: `@${p.username}`, accountId: p.user_id ?? p.id, accessToken: t.access_token, refreshToken: null, tokenExpiresAt: expires(t.expires_in) };
     }
     case "facebook": {
       const t = await exchangeFacebookCode(code);
