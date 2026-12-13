@@ -35,9 +35,8 @@ export const getFacebookAuthUrl = (state: string) => {
     params.set("config_id", configId);
     params.set("override_default_response_type", "true");
   } else {
+    // No auth_type=rerequest: it brings back permissions asked for in earlier sign-ins, and one Meta no longer offers fails the whole sign-in.
     params.set("scope", FACEBOOK_SCOPES.join(","));
-    // Asks again for anything the person unticked last time.
-    params.set("auth_type", "rerequest");
   }
   return `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${params}`;
 };
