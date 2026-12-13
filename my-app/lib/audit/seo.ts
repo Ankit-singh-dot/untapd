@@ -109,7 +109,7 @@ async function pageSpeed(url: string): Promise<SpeedResult | null> {
   for (const c of ["performance", "seo", "accessibility", "best-practices"]) api.searchParams.append("category", c);
   if (process.env.PAGESPEED_API_KEY) api.searchParams.set("key", process.env.PAGESPEED_API_KEY);
   try {
-    const res = await fetch(api, { signal: AbortSignal.timeout(55_000) });
+    const res = await fetch(api, { signal: AbortSignal.timeout(150_000) });
     if (!res.ok) return null;
     type Audit = { numericValue?: number };
     type Metric = { percentile?: number; category?: string };

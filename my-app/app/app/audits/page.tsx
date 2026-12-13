@@ -25,7 +25,7 @@ export default async function AuditsPage() {
       <PageHead title="Audits">A full check of your website and Instagram, with what to fix first and a plan to grow. Run one on your own brand or on a competitor. Each report can be downloaded as a PDF.</PageHead>
       <div className="grid gap-x-12 gap-y-14 lg:grid-cols-2">
         <Section title="SEO audit">
-          <p className="quiet mb-6 leading-relaxed">On-page, meta data, technical and speed, keywords, AI and LLM search, robots.txt and sitemap, and off-page signals. About 30 seconds.</p>
+          <p className="quiet mb-6 leading-relaxed">On-page, meta data, technical and speed, keywords, AI and LLM search, robots.txt and sitemap, and off-page signals. 30 seconds to 2 minutes, mostly waiting on Google&rsquo;s speed test.</p>
           <AuditStart kind="seo" action={startSeoAudit} website={site} />
         </Section>
         <Section title="Brand audit">
