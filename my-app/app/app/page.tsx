@@ -93,7 +93,7 @@ export default async function TodayPage() {
             </dl>
           </Section>
           {followUps.length > 0 && <Section title="Follow up today"><ul>{followUps.map((l) => <li key={l.id} className="border-t border-ink/10 py-2.5 first:border-t-0"><Link href="/app/leads" className="font-medium hover:text-brand">{l.name}</Link>{l.company && <span className="quiet">, {l.company}</span>}</li>)}</ul></Section>}
-          {fix && <Section title="Fix on your site"><p className="font-medium">{fix.title}</p><p className="quiet mt-1 leading-relaxed">{fix.detail} {fix.fix}</p><Link href="/app/seo" className="mt-3 inline-block underline underline-offset-4">All findings</Link></Section>}
+          {fix && <Section title="Fix on your site"><p className="font-medium">{fix.title}</p><p className="quiet mt-1 leading-relaxed">{fix.detail} {fix.fix}</p><Link href="/app/audits" className="mt-3 inline-block underline underline-offset-4">Run a full audit</Link></Section>}
         </div>
       </div>
     </div>

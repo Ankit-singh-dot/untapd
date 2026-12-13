@@ -15,6 +15,11 @@ import { instagramUnified, refreshInstagramToken } from "@/lib/social/instagram"
 import { facebookPostStats, IG_CAPTION_MAX, IG_CAROUSEL_MAX, IG_HASHTAG_MAX, igBase, instagramPostStats, postToFacebookPage, postToInstagram } from "@/lib/social/meta-publish";
 import { publicImageUrl, publicImagesReachable } from "@/lib/social/public-image";
 import { toJson } from "@/lib/json";
+import { runBrandAudit } from "@/lib/audit/brand";
+import { runSeoAudit } from "@/lib/audit/seo";
+import type { AnyReport, BrandReport } from "@/lib/audit/types";
+import { serviceReady, service } from "@/lib/mail/service";
+import { discoverInstagram, instagramHandle } from "@/lib/social/instagram-discovery";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
 import { getTimeZone, zoned, POST_TIME } from "@/lib/time";
@@ -510,6 +515,123 @@ export async function runAudit() {
     const { home, others } = await readSite(w.websiteUrl, 6);
     const audit = await auditSite(home, others);
     await prisma.siteAudit.create({ data: { workspaceId, score: audit.score, findings: toJson(audit.findings), pages: toJson([home, ...others].map(({ page }) => ({ ...page, text: undefined }))) } });
+  });
+}
+
+// ---- Audits ----
+
+const auditAddress = (raw: unknown, fallback: string | null) => {
+  const given = typeof raw === "string" ? raw.trim() : "";
+  if (!given && !fallback) throw new Error("Type the website to check.");
+  try {
+    return normaliseUrl(given || fallback!);
+  } catch {
+    throw new Error("That does not look like a website address.");
+  }
+};
+
+/** Runs an audit and opens its report. The redirect sits outside run(), which would treat it as an error. */
+async function startReport(work: (workspaceId: string) => Promise<string>): Promise<Result> {
+  let id = "";
+  const result = await run(async (workspaceId) => {
+    const recent = await prisma.report.count({ where: { workspaceId, createdAt: { gt: new Date(Date.now() - 3_600_000) } } });
+    if (recent >= 20) throw new Error("That is 20 audits this hour. Try again a little later.");
+    id = await work(workspaceId);
+  });
+  if (result.ok && id) redirect(`/app/audits/${id}`);
+  return result;
+}
+
+export async function startSeoAudit(form: FormData) {
+  return startReport(async (workspaceId) => {
+    const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { websiteUrl: true, brandKit: { select: { businessName: true } } } });
+    const address = auditAddress(form.get("website"), w.websiteUrl);
+    const own = !!w.websiteUrl && new URL(address).host.replace(/^www\./, "") === new URL(normaliseUrl(w.websiteUrl)).host.replace(/^www\./, "");
+    const report = await runSeoAudit(address, own ? w.brandKit?.businessName : undefined);
+    const saved = await prisma.report.create({ data: { workspaceId, kind: "seo", target: report.host, score: report.score, data: toJson(report) }, select: { id: true } });
+    return saved.id;
+  });
+}
+
+export async function startBrandAudit(form: FormData) {
+  return startReport(async (workspaceId) => {
+    const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { websiteUrl: true, brandKit: { select: { businessName: true } } } });
+    const address = auditAddress(form.get("website"), w.websiteUrl);
+    const rawHandle = String(form.get("instagram") ?? "").trim();
+    const handle = rawHandle ? instagramHandle(rawHandle) : "";
+    let instagram: { handle: string; base: string; ownId: string; token: string } | null = null;
+    let instagramNote: string | undefined;
+    if (handle) {
+      if (!instagramUnified()) instagramNote = "Reading Instagram needs Instagram connected through Facebook. Reconnect Instagram in Accounts.";
+      else {
+        const account = await metaAccount(workspaceId, "INSTAGRAM").catch((e: Error) => { instagramNote = e.message; return null; });
+        if (account) instagram = { handle, base: account.base, ownId: account.accountId, token: account.token };
+      }
+    }
+    const own = !!w.websiteUrl && new URL(address).host.replace(/^www\./, "") === new URL(normaliseUrl(w.websiteUrl)).host.replace(/^www\./, "");
+    const report = await runBrandAudit(address, { businessName: own ? w.brandKit?.businessName : undefined, tz: await getTimeZone(), instagram, instagramNote });
+    const saved = await prisma.report.create({ data: { workspaceId, kind: "brand", target: [report.host, report.instagram && `@${report.instagram}`].filter(Boolean).join(" · "), score: report.score, data: toJson(report) }, select: { id: true } });
+    return saved.id;
+  });
+}
+
+export async function deleteReport(reportId: string) {
+  const result = await run(async (workspaceId) => must((await prisma.report.deleteMany({ where: { id: id.parse(reportId), workspaceId } })).count));
+  if (result.ok) redirect("/app/audits");
+  return result;
+}
+
+/** "Let's rework your brand": the request is kept on the report and sent to the Untapd team. */
+export async function requestRework(reportId: string, form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({ name: line(120), contact: line(200), note: optional(1500) }).parse(Object.fromEntries(form));
+    const report = await prisma.report.findFirst({ where: { id: id.parse(reportId), workspaceId }, select: { id: true, kind: true, target: true, score: true, data: true } });
+    if (!report) throw new Error("That report is no longer here. Refresh the page.");
+    const data = report.data as unknown as AnyReport;
+    if (data.contactedAt && Date.now() - new Date(data.contactedAt).getTime() < 86_400_000) return "We already have your request. We will be in touch within a day.";
+    const to = process.env.UNTAPD_CONTACT_EMAIL;
+    if (to && serviceReady()) {
+      const fixes = data.topFixes.slice(0, 5).map((f) => `- ${f.title}`).join("\n");
+      await service("/emails", {
+        method: "POST", key: `rework-${report.id}-${new Date().toISOString().slice(0, 10)}`,
+        body: {
+          from: process.env.UNTAPD_FROM_EMAIL || "Untapd <onboarding@resend.dev>", to: [to],
+          subject: `Rework request: ${report.target} (${report.kind} audit, ${report.score}/100)`,
+          text: `${d.name} asked us to rework their brand.\n\nContact: ${d.contact}\nReport: ${(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "")}/app/audits/${report.id}\n\n${d.note ?? ""}\n\nTop fixes:\n${fixes}`,
+        },
+      }).catch((e) => console.error("Rework email failed", e));
+    } else console.warn("Rework request saved but not emailed: set UNTAPD_CONTACT_EMAIL and RESEND_API_KEY", report.id);
+    await prisma.report.update({ where: { id: report.id }, data: { data: toJson({ ...data, contactedAt: new Date().toISOString(), contact: { name: d.name, contact: d.contact, note: d.note } }) } });
+    return "Thank you. Our team will be in touch within a day.";
+  });
+}
+
+/** Saves chosen Instagram posts, at full size, into the Brand kit so they can be used in creatives. */
+export async function saveInstagramPictures(reportId: string, postIds: string[]) {
+  return run(async (workspaceId) => {
+    const ids = z.array(z.string().regex(/^\d{5,30}$/)).min(1, "Choose a picture first").max(12).parse(postIds);
+    const report = await prisma.report.findFirst({ where: { id: id.parse(reportId), workspaceId, kind: "brand" }, select: { data: true } });
+    const data = report?.data as unknown as BrandReport | undefined;
+    if (!data?.social) throw new Error("This report has no Instagram posts.");
+    const kit = await prisma.brandKit.findUnique({ where: { workspaceId }, select: { id: true } });
+    if (!kit) throw new Error("Set up your brand first.");
+    const account = await metaAccount(workspaceId, "INSTAGRAM");
+    // Instagram's picture links expire, so fresh ones are read now.
+    const fresh = await discoverInstagram(account.base, account.accountId, account.token, data.social.username, 50);
+    let saved = 0;
+    for (const m of fresh.media?.data ?? []) {
+      if (!ids.includes(m.id)) continue;
+      const src = m.media_type === "VIDEO" ? m.thumbnail_url : m.media_url ?? m.thumbnail_url;
+      if (!src || (await prisma.mediaAsset.findFirst({ where: { brandKitId: kit.id, url: m.permalink }, select: { id: true } }))) continue;
+      const res = await fetch(src, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      const ready = res?.ok ? await prepareImage(Buffer.from(await res.arrayBuffer()), false).catch(() => null) : null;
+      if (!ready) continue;
+      const caption = (m.caption ?? "").split("\n")[0].slice(0, 100);
+      await prisma.mediaAsset.create({ data: { brandKitId: kit.id, name: caption || `@${data.social.username} post`, url: m.permalink, fileType: "image/jpeg", tag: "instagram", data: new Uint8Array(ready.data), width: ready.width, height: ready.height, foundOn: m.permalink, description: caption || null } });
+      saved++;
+    }
+    if (!saved) throw new Error("Those pictures are already in your Brand kit, or Instagram did not send them.");
+    return saved === 1 ? "1 picture saved to your Brand kit" : `${saved} pictures saved to your Brand kit`;
   });
 }
 
