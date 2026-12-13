@@ -6,10 +6,14 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireWorkspaceId } from "@/lib/auth";
 import { renderPostCreative } from "@/lib/creative";
-import { open as unseal } from "@/lib/mail/vault";
+import { open as unseal, seal } from "@/lib/mail/vault";
 import { fetchLinkedInStats, LinkedInAccessError, LinkedInAuthError, linkedInStatsEnabled, linkedInUrn, postToLinkedIn } from "@/lib/social/linkedin";
 import { prisma } from "@/lib/prisma";
 import type { FacebookDetails } from "@/lib/social";
+import { MetaAccessError, MetaAuthError } from "@/lib/social/facebook";
+import { instagramUnified, refreshInstagramToken } from "@/lib/social/instagram";
+import { facebookPostStats, IG_CAPTION_MAX, IG_CAROUSEL_MAX, IG_HASHTAG_MAX, igBase, instagramPostStats, postToFacebookPage, postToInstagram } from "@/lib/social/meta-publish";
+import { publicImageUrl, publicImagesReachable } from "@/lib/social/public-image";
 import { toJson } from "@/lib/json";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
@@ -171,6 +175,121 @@ export async function postNowToLinkedIn(postId: string) {
       if (error instanceof LinkedInAuthError) throw new Error(reconnect);
       throw error;
     }
+  });
+}
+
+type MetaPlatform = "FACEBOOK" | "INSTAGRAM";
+const META_LABEL = { FACEBOOK: "Facebook", INSTAGRAM: "Instagram" } as const;
+
+/**
+ * The saved Facebook Page or Instagram account, ready to use. An Instagram token from the older Instagram Login
+ * is renewed for another 60 days when it has under a week left, so it does not run out while in use.
+ */
+async function metaAccount(workspaceId: string, platform: MetaPlatform) {
+  const label = META_LABEL[platform];
+  const reconnect = `${label} needs you to connect again. Go to Accounts and click Reconnect next to ${label}.`;
+  const account = await prisma.integration.findFirst({ where: { workspaceId, platform, isConnected: true } });
+  if (!account) throw new Error(`Connect ${label} in Accounts first.`);
+  if (!account.accountId) throw new Error(reconnect);
+  let token: string;
+  try {
+    token = unseal(account.accessToken, workspaceId);
+  } catch {
+    throw new Error(reconnect);
+  }
+  const unified = platform === "INSTAGRAM" && instagramUnified();
+  // A Page token does not expire; tokenExpiresAt on Facebook is for ads.
+  if (platform === "INSTAGRAM" && account.tokenExpiresAt) {
+    const left = account.tokenExpiresAt.getTime() - Date.now();
+    if (left <= 0) throw new Error(reconnect);
+    if (!unified && left < 7 * 86_400_000 && Date.now() - account.updatedAt.getTime() > 86_400_000) {
+      const fresh = await refreshInstagramToken(token).catch(() => null);
+      if (fresh) {
+        token = fresh.access_token;
+        await prisma.integration.update({ where: { id: account.id }, data: { accessToken: seal(token, workspaceId), tokenExpiresAt: new Date(Date.now() + fresh.expires_in * 1000) } });
+      }
+    }
+  }
+  return { token, accountId: account.accountId, name: account.accountName ?? label, base: igBase(unified), reconnect };
+}
+
+/** Meta's refusals, in words that say what to do. */
+function metaError(error: unknown, platform: MetaPlatform, reconnect: string): never {
+  if (error instanceof MetaAuthError) throw new Error(reconnect);
+  if (error instanceof MetaAccessError) {
+    const need = platform === "FACEBOOK" ? "post to the Page (pages_manage_posts)" : "publish (instagram_content_publish)";
+    throw new Error(`Meta has not allowed this app to ${need}. Reconnect ${META_LABEL[platform]} in Accounts and keep every permission ticked. Meta said: ${(error as Error).message}`);
+  }
+  throw error;
+}
+
+/** Posts an approved Facebook or Instagram post to the connected Page or account, with its picture or slides, and marks it as posted. */
+export async function postNowToMeta(postId: string) {
+  return run(async (workspaceId) => {
+    const post = await prisma.post.findFirst({ where: { id: postId, workspaceId } });
+    if (!post) throw new Error("That is no longer here. Refresh the page.");
+    if (post.platform !== "FACEBOOK" && post.platform !== "INSTAGRAM") throw new Error("This post is not for Facebook or Instagram.");
+    const platform = post.platform;
+    const label = META_LABEL[platform];
+    const detail = (post.detail as PostDetail | null) ?? {};
+    const count = post.format === "CAROUSEL" ? (detail.slides?.length ?? 0) + 1 : 1;
+    const text = [post.bodyText, detail.hashtags?.join(" ")].filter(Boolean).join("\n\n");
+
+    // Checked before anything is claimed, so the post stays as it is.
+    if (platform === "INSTAGRAM") {
+      if (!publicImagesReachable()) throw new Error("Instagram has to download the pictures from the live site, so post from www.thinkuntapd.com rather than this computer.");
+      if (text.length > IG_CAPTION_MAX) throw new Error(`Instagram captions stop at ${IG_CAPTION_MAX} characters; this one has ${text.length}. Shorten it in Edit.`);
+      const tags = text.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0;
+      if (tags > IG_HASHTAG_MAX) throw new Error(`Instagram allows ${IG_HASHTAG_MAX} hashtags; this caption has ${tags}. Remove some in Edit.`);
+      if (count > IG_CAROUSEL_MAX) throw new Error(`Instagram carousels hold ${IG_CAROUSEL_MAX} slides; this one has ${count}. Remove some in Edit.`);
+    }
+    const account = await metaAccount(workspaceId, platform);
+
+    // Claimed first, so a second click cannot post it twice.
+    const claimed = await prisma.post.updateMany({ where: { id: postId, workspaceId, status: "APPROVED" }, data: { status: "PUBLISHED", publishedAt: new Date() } });
+    if (!claimed.count) throw new Error(post.status === "PUBLISHED" ? "This post is already out." : "Approve the post first.");
+    try {
+      const out = platform === "FACEBOOK"
+        ? await postToFacebookPage(account.accountId, account.token, {
+            text,
+            images: await Promise.all(Array.from({ length: count }, async (_, n) => Buffer.from(await (await renderPostCreative(post, workspaceId, n)).arrayBuffer()))),
+          })
+        : await postToInstagram(account.base, account.accountId, account.token, { caption: text, imageUrls: Array.from({ length: count }, (_, n) => publicImageUrl(post.id, n)) });
+      await prisma.post.update({ where: { id: postId }, data: { publishedPostUrl: out.url, detail: toJson({ ...detail, remoteId: out.id }) } });
+      return `Posted to ${label} as ${account.name}`;
+    } catch (error) {
+      await prisma.post.update({ where: { id: postId }, data: { status: "APPROVED", publishedAt: null } });
+      metaError(error, platform, account.reconnect);
+    }
+  });
+}
+
+/** Reads fresh numbers from Facebook or Instagram for one post posted from here, or for all of them from the last 90 days. */
+export async function refreshMetaStats(platform: MetaPlatform, postId?: string) {
+  return run(async (workspaceId) => {
+    const p = z.enum(["FACEBOOK", "INSTAGRAM"]).parse(platform);
+    const label = META_LABEL[p];
+    const account = await metaAccount(workspaceId, p);
+    const posts = await prisma.post.findMany({
+      where: { workspaceId, platform: p, status: "PUBLISHED", ...(postId ? { id: postId } : { publishedAt: { gte: new Date(Date.now() - 90 * 86_400_000) } }) },
+      select: { id: true, detail: true },
+      take: 40,
+    });
+    let updated = 0;
+    for (const post of posts) {
+      const remoteId = (post.detail as PostDetail | null)?.remoteId;
+      if (!remoteId) continue;
+      try {
+        const numbers = p === "FACEBOOK" ? await facebookPostStats(remoteId, account.token) : await instagramPostStats(account.base, remoteId, account.token);
+        const stats: PostStats = { ...numbers, source: p === "FACEBOOK" ? "facebook" : "instagram", updatedAt: new Date().toISOString() };
+        await prisma.post.update({ where: { id: post.id }, data: { analytics: toJson(stats) } });
+        updated++;
+      } catch (error) {
+        metaError(error, p, account.reconnect);
+      }
+    }
+    if (!updated) return `No ${label} posts sent from here to update yet. Type the numbers in for posts made by hand.`;
+    return `Updated ${updated} ${updated === 1 ? "post" : "posts"} from ${label}`;
   });
 }
 

@@ -24,6 +24,7 @@ const isPublicRoute = createRouteMatcher([
   "/api/mail/unsubscribe/(.*)",
   "/api/cron/(.*)", // Checked by CRON_SECRET in the route
   "/api/webhooks(.*)",
+  "/api/public/(.*)", // Signed, short-lived picture links Instagram fetches while publishing
 ]);
 
 export default clerkMiddleware(async (auth, request) => {

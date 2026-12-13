@@ -44,9 +44,12 @@ export const getFacebookAuthUrl = (state: string) => {
 /** Thrown when Meta no longer accepts the saved sign-in, so the person has to connect again. */
 export class MetaAuthError extends Error {}
 
-/** One Graph API call. Meta's own message is kept, because it names the missing permission. */
+/** Thrown when the sign-in works but Meta has not allowed this action, such as posting without pages_manage_posts. */
+export class MetaAccessError extends Error {}
+
+/** One Graph API call, to graph.facebook.com unless `path` is a full address. Meta's own message is kept, because it names the missing permission. */
 export async function graph<T>(path: string, token: string, init: RequestInit & { query?: Record<string, string> } = {}): Promise<T> {
-  const url = new URL(`${GRAPH}/${path.replace(/^\//, "")}`);
+  const url = new URL(/^https:/.test(path) ? path : `${GRAPH}/${path.replace(/^\//, "")}`);
   for (const [k, v] of Object.entries(init.query ?? {})) url.searchParams.set(k, v);
   const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
   const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: number } } & T;
@@ -54,6 +57,9 @@ export async function graph<T>(path: string, token: string, init: RequestInit & 
     const message = body.error?.message ?? `Meta answered ${res.status}`;
     // 190 is an expired or revoked token; 102 is a session that ended.
     if (body.error?.code === 190 || body.error?.code === 102) throw new MetaAuthError(message);
+    // 10 and 200-299 are permissions the sign-in does not carry.
+    const code = body.error?.code ?? 0;
+    if (code === 10 || (code >= 200 && code < 300)) throw new MetaAccessError(message);
     throw new Error(message);
   }
   return body;

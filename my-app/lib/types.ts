@@ -45,6 +45,8 @@ export interface PostDetail {
   fromAnswer?: string;
   pillar?: string;
   checks?: string[];
+  /** The post's id on Facebook or Instagram, kept when it is posted from here, to read its numbers later. */
+  remoteId?: string;
 }
 
 export interface ScanSummary {
@@ -103,7 +105,7 @@ export interface PostStats {
   comments?: number;
   reposts?: number;
   /** Where the numbers came from: read from the platform, or typed in from it. */
-  source: "linkedin" | "manual";
+  source: "linkedin" | "facebook" | "instagram" | "manual";
   updatedAt: string;
 }
 

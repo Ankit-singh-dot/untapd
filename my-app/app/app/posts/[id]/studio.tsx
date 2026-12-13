@@ -8,7 +8,7 @@ import { Pictures } from "@/components/app/new-post";
 import { PostFrame, type FrameBrand } from "@/components/app/post-frame";
 import { ArrowUpRight } from "lucide-react";
 import { Source, StatsForm, StatTiles } from "@/components/app/stats";
-import { clearChecks, deletePost, markPosted, postNowToLinkedIn, refreshLinkedInStats, rewritePost, setPostStatus, unpost, updatePost } from "@/lib/actions";
+import { clearChecks, deletePost, markPosted, postNowToLinkedIn, postNowToMeta, refreshLinkedInStats, refreshMetaStats, rewritePost, setPostStatus, unpost, updatePost } from "@/lib/actions";
 import { hasNumbers } from "@/lib/numbers";
 import { FORMAT_LABEL, HOW_TO, LAYOUTS, pageName, PLATFORM_LABEL, STATUS_LABEL } from "@/lib/types";
 import type { PostView } from "@/lib/view";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 const LAYOUT_LABEL = { photo: "Full picture", band: "Picture with words below", split: "Half and half", type: "Words only" } as const;
 const TABS = ["Publish", "Edit", "Why"] as const;
 
-export function Studio({ post, brand, pictures, linkedIn = null, autoStats = false }: { post: PostView; brand: FrameBrand; pictures: { id: string; shows: string }[]; linkedIn?: string | null; autoStats?: boolean }) {
+export function Studio({ post, brand, pictures, account = null, autoStats = false }: { post: PostView; brand: FrameBrand; pictures: { id: string; shows: string }[]; account?: string | null; autoStats?: boolean }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(post.status === "PENDING_REVIEW" ? "Edit" : "Publish");
   const checks = post.detail.checks ?? [];
   return (
@@ -44,7 +44,7 @@ export function Studio({ post, brand, pictures, linkedIn = null, autoStats = fal
         <div className="flex justify-center xl:sticky xl:top-10"><PostFrame post={post} brand={brand} /></div>
         <div>
           <div className="mb-6 flex gap-6 border-b border-ink/15">{TABS.map((t) => <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={cn("-mb-px cursor-pointer border-b-2 pb-2.5 text-[1.0625rem]", tab === t ? "border-brand font-medium" : "quiet border-transparent")}>{t}</button>)}</div>
-          {tab === "Publish" && (post.status === "PUBLISHED" ? <Posted post={post} autoStats={autoStats} /> : <Publish post={post} linkedIn={linkedIn} />)}
+          {tab === "Publish" && (post.status === "PUBLISHED" ? <Posted post={post} autoStats={autoStats} /> : <Publish post={post} account={account} />)}
           {tab === "Edit" && <Edit key={post.v} post={post} pictures={pictures} />}
           {tab === "Why" && <Why post={post} />}
         </div>
@@ -53,7 +53,7 @@ export function Studio({ post, brand, pictures, linkedIn = null, autoStats = fal
   );
 }
 
-function Publish({ post, linkedIn }: { post: PostView; linkedIn: string | null }) {
+function Publish({ post, account }: { post: PostView; account: string | null }) {
   const how = HOW_TO[post.platform];
   const [url, setUrl] = useState(post.postedUrl ?? "");
   const { pending, result, act } = useAct();
@@ -61,7 +61,7 @@ function Publish({ post, linkedIn }: { post: PostView; linkedIn: string | null }
   const slides = post.format === "CAROUSEL" ? (post.detail.slides?.length ?? 0) + 1 : 1;
   return (
     <div className="space-y-8">
-      {post.platform === "LINKEDIN" && <PostToLinkedIn post={post} account={linkedIn} />}
+      {isDirect(post.platform) && <PostNow post={post} account={account} />}
       <div>
         <h2 className="font-sans font-medium">1. Take the {slides > 1 ? "slides" : "picture"} and the words</h2>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -130,17 +130,26 @@ function Why({ post }: { post: PostView }) {
   );
 }
 
-/** One click to post on LinkedIn, once the account is connected and the post approved. The manual steps stay below as a fallback. */
-function PostToLinkedIn({ post, account }: { post: PostView; account: string | null }) {
-  if (post.status === "PUBLISHED") return null;
-  if (!account) return <p className="border-l-4 border-brand bg-white px-4 py-3"><Link href="/app/integrations" className="underline underline-offset-4">Connect LinkedIn</Link> to post this straight from here, or follow the steps below.</p>;
-  if (post.status !== "APPROVED") return <p className="border-l-4 border-brand bg-white px-4 py-3">Approve this post to put it on LinkedIn as {account} in one click.</p>;
+type Direct = "LINKEDIN" | "FACEBOOK" | "INSTAGRAM";
+const isDirect = (p: string): p is Direct => p === "LINKEDIN" || p === "FACEBOOK" || p === "INSTAGRAM";
+/** Where a post goes, in words: a profile, a Page or an account. */
+const WHERE: Record<Direct, string> = { LINKEDIN: "publicly as", FACEBOOK: "on the Facebook Page", INSTAGRAM: "on Instagram as" };
+
+/** One click to post, once the account is connected and the post approved. The manual steps stay below as a fallback. */
+function PostNow({ post, account }: { post: PostView; account: string | null }) {
+  if (post.status === "PUBLISHED" || !isDirect(post.platform)) return null;
+  const label = PLATFORM_LABEL[post.platform];
+  if (!account) return <p className="border-l-4 border-brand bg-white px-4 py-3"><Link href="/app/integrations" className="underline underline-offset-4">Connect {label}</Link> to post this straight from here, or follow the steps below.</p>;
+  if (post.status !== "APPROVED") return <p className="border-l-4 border-brand bg-white px-4 py-3">Approve this post to put it on {label} as {account} in one click.</p>;
+  const slides = post.format === "CAROUSEL" ? (post.detail.slides?.length ?? 0) + 1 : 1;
+  const what = slides > 1 ? `${slides} slides` : "picture";
+  const run = post.platform === "LINKEDIN" ? () => postNowToLinkedIn(post.id) : () => postNowToMeta(post.id);
   return (
     <div className="border-b border-ink/15 pb-8">
       <h2 className="font-sans font-medium">Post it now</h2>
-      <p className="quiet mt-1 text-[0.9375rem]">Goes out publicly as {account}, with the {post.format === "CAROUSEL" ? "slides" : "picture"} and text shown here.</p>
+      <p className="quiet mt-1 text-[0.9375rem]">Goes out {WHERE[post.platform]} {account}, with the {what} and text shown here.{post.platform === "INSTAGRAM" && slides > 1 ? " Instagram shows them as a carousel." : ""}{post.platform === "FACEBOOK" && slides > 1 ? " Facebook shows them together in one post." : ""}</p>
       <div className="mt-3 flex flex-wrap items-center gap-4">
-        <ActButton className="btn btn-main" busy="Posting…" confirm={`Post this to LinkedIn as ${account} now? Everyone will be able to see it.`} run={() => postNowToLinkedIn(post.id)}>Post to LinkedIn</ActButton>
+        <ActButton className="btn btn-main" busy="Posting…" confirm={`Post this to ${label} as ${account} now? Everyone will be able to see it.`} run={run}>Post to {label}</ActButton>
       </div>
       <p className="quiet mt-4 text-[0.9375rem]">Or post it yourself:</p>
     </div>
@@ -151,7 +160,9 @@ function PostToLinkedIn({ post, account }: { post: PostView; account: string | n
 function Posted({ post, autoStats }: { post: PostView; autoStats: boolean }) {
   const stats = hasNumbers(post.stats) ? post.stats : null;
   const [editing, setEditing] = useState(!stats);
-  const auto = autoStats && post.platform === "LINKEDIN" && !!post.postedUrl;
+  const auto = autoStats && !!post.postedUrl && (post.platform === "LINKEDIN" || ((post.platform === "FACEBOOK" || post.platform === "INSTAGRAM") && !!post.detail.remoteId));
+  const label = PLATFORM_LABEL[post.platform];
+  const refresh = post.platform === "LINKEDIN" ? () => refreshLinkedInStats(post.id) : () => refreshMetaStats(post.platform as "FACEBOOK" | "INSTAGRAM", post.id);
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -163,10 +174,10 @@ function Posted({ post, autoStats }: { post: PostView; autoStats: boolean }) {
       </div>
 
       <div className="space-y-3">
-        {stats ? <StatTiles stats={stats} /> : <p className="border-l-4 border-[#d97706] bg-white px-4 py-3 text-[0.9375rem]">No numbers yet. {auto ? "Update from LinkedIn, or copy" : "Copy"} them from the post, so you can see which posts people respond to.</p>}
+        {stats ? <StatTiles stats={stats} /> : <p className="border-l-4 border-[#d97706] bg-white px-4 py-3 text-[0.9375rem]">No numbers yet. {auto ? `Update from ${label}, or copy` : "Copy"} them from the post, so you can see which posts people respond to.</p>}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           {stats && <Source stats={stats} />}
-          {auto && <ActButton className="btn btn-text text-[0.9375rem]" busy="Updating…" run={() => refreshLinkedInStats(post.id)}>Update from LinkedIn</ActButton>}
+          {auto && <ActButton className="btn btn-text text-[0.9375rem]" busy="Updating…" run={refresh}>Update from {label}</ActButton>}
           {stats && <button type="button" className="btn btn-text text-[0.9375rem]" aria-expanded={editing} onClick={() => setEditing(!editing)}>{editing ? "Close" : "Type in numbers"}</button>}
           <Link href="/app/posted" className="btn btn-text text-[0.9375rem]">Compare with other posts</Link>
         </div>
@@ -175,7 +186,7 @@ function Posted({ post, autoStats }: { post: PostView; autoStats: boolean }) {
 
       <details className="border-t border-ink/15 pt-5">
         <summary className="cursor-pointer font-medium">Picture, text and link</summary>
-        <div className="mt-6"><Publish post={post} linkedIn={null} /></div>
+        <div className="mt-6"><Publish post={post} account={null} /></div>
       </details>
     </div>
   );

@@ -54,8 +54,10 @@ export function StatTiles({ stats }: { stats: PostStats }) {
   );
 }
 
+const SOURCE: Record<PostStats["source"], string> = { linkedin: "From LinkedIn", facebook: "From Facebook", instagram: "From Instagram", manual: "Typed in" };
+
 export function Source({ stats }: { stats: PostStats }) {
-  return <span className="quiet text-sm">{stats.source === "linkedin" ? "From LinkedIn" : "Typed in"}, {ago(stats.updatedAt)}</span>;
+  return <span className="quiet text-sm">{SOURCE[stats.source] ?? "Typed in"}, {ago(stats.updatedAt)}</span>;
 }
 
 /** Four boxes for numbers read off the platform. Filled with what is known, so updating is one change and Save. */
