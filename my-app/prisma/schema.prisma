@@ -37,6 +37,7 @@ model Workspace {
   leads             Lead[]
   competitors       Competitor[]
   audits            SiteAudit[]
+  reports           Report[]
   metrics           MetricEntry[]
 
   weeklyReport      Boolean             @default(false)
@@ -595,4 +596,18 @@ model SendingDomain {
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@unique([workspaceId, domain])
+}
+
+// SEO and brand audits: the whole result, kept so it can be shown, compared and downloaded
+model Report {
+  id          String    @id @default(cuid())
+  workspaceId String
+  kind        String    // "seo" | "brand"
+  target      String    // Website, and Instagram handle for brand audits
+  score       Int
+  data        Json
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, kind, createdAt])
 }
