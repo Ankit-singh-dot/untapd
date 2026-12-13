@@ -4,7 +4,7 @@ import { Empty, PageHead } from "@/components/app/kit";
 import { Creative } from "@/components/app/post-frame";
 import { StatLine } from "@/components/app/stats";
 import { hasNumbers, percent, short } from "@/lib/numbers";
-import { refreshLinkedInStats } from "@/lib/actions";
+import { refreshLinkedInStats, refreshMetaStats } from "@/lib/actions";
 import { getWorkspace } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { linkedInStatsEnabled } from "@/lib/social/linkedin";
@@ -42,10 +42,11 @@ export default async function PostedPage({ searchParams }: { searchParams: Promi
   const sort: Sort = q.sort && q.sort in SORTS ? (q.sort as Sort) : "new";
   const since = RANGES[range].days ? zoned(addDays(dayKey(new Date(), tz), 1 - RANGES[range].days), "00:00", tz) : undefined;
 
-  const [rows, linkedIn] = await Promise.all([
+  const [rows, accounts] = await Promise.all([
     prisma.post.findMany({ where: { workspaceId: w.id, status: "PUBLISHED", ...(since && { publishedAt: { gte: since } }) }, orderBy: [{ publishedAt: "desc" }, { scheduledFor: "desc" }], take: 200 }),
-    prisma.integration.count({ where: { workspaceId: w.id, platform: "LINKEDIN", isConnected: true } }),
+    prisma.integration.findMany({ where: { workspaceId: w.id, platform: { in: ["LINKEDIN", "FACEBOOK", "INSTAGRAM"] }, isConnected: true }, select: { platform: true } }),
   ]);
+  const connected = new Set(accounts.map((i) => i.platform));
   const posts = rows.map((p) => toView(p, tz));
   const measured = posts.filter((p) => hasNumbers(p.stats));
   const list = sort === "top" ? [...posts].sort((a, b) => engaged(b) - engaged(a) || (b.stats?.views ?? 0) - (a.stats?.views ?? 0)) : posts;
@@ -56,16 +57,23 @@ export default async function PostedPage({ searchParams }: { searchParams: Promi
   const avgRate = withViews.length ? withViews.reduce((s, p) => s + (engagementRate(p.stats) ?? 0), 0) / withViews.length : null;
   const missing = posts.length - measured.length;
   const href = (patch: Partial<{ range: Range; sort: Sort }>) => `?${new URLSearchParams({ range, sort, ...patch })}`;
-  const auto = linkedInStatsEnabled() && linkedIn > 0;
+  const auto = linkedInStatsEnabled() && connected.has("LINKEDIN");
+  // Facebook and Instagram numbers can be read for posts sent from here.
+  const meta = (["FACEBOOK", "INSTAGRAM"] as const).filter((p) => connected.has(p) && posts.some((x) => x.platform === p && x.detail.remoteId));
 
   return (
     <div className="space-y-10">
       <PageHead
         title={posts.length ? `${posts.length} ${posts.length === 1 ? "post" : "posts"} out` : "Posted"}
-        action={auto ? <ActButton className="btn btn-line" busy="Updating…" run={refreshLinkedInStats.bind(null, undefined)}>Update from LinkedIn</ActButton> : undefined}
+        action={auto || meta.length ? (
+          <div className="flex flex-wrap gap-2">
+            {auto && <ActButton className="btn btn-line" busy="Updating…" run={refreshLinkedInStats.bind(null, undefined)}>Update from LinkedIn</ActButton>}
+            {meta.map((p) => <ActButton key={p} className="btn btn-line" busy="Updating…" run={refreshMetaStats.bind(null, p, undefined)}>Update from {p === "FACEBOOK" ? "Facebook" : "Instagram"}</ActButton>)}
+          </div>
+        ) : undefined}
       >
         Everything that has gone out, and how each one did.{" "}
-        {auto ? "LinkedIn numbers update when you press the button." : "Add numbers from each post in a few seconds, and see which ones people respond to."}
+        {auto || meta.length ? "Numbers from connected accounts update when you press the button; type in the rest." : "Add numbers from each post in a few seconds, and see which ones people respond to."}
       </PageHead>
 
       <div className="flex flex-wrap items-center justify-between gap-4">
