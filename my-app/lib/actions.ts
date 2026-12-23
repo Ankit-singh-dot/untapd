@@ -8,7 +8,7 @@ import { requireWorkspaceId } from "@/lib/auth";
 import { renderPostCreative } from "@/lib/creative";
 import { open as unseal, seal } from "@/lib/mail/vault";
 import { fetchLinkedInStats, LinkedInAccessError, LinkedInAuthError, linkedInStatsEnabled, linkedInUrn, postToLinkedIn } from "@/lib/social/linkedin";
-import { prisma } from "@/lib/prisma";
+import { prisma, withDbRetry } from "@/lib/prisma";
 import type { FacebookDetails } from "@/lib/social";
 import { MetaAccessError, MetaAuthError } from "@/lib/social/facebook";
 import { instagramUnified, refreshInstagramToken } from "@/lib/social/instagram";
@@ -23,7 +23,20 @@ import { discoverInstagram, instagramHandle } from "@/lib/social/instagram-disco
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
 import { getTimeZone, zoned, POST_TIME } from "@/lib/time";
-import { LAYOUTS, PLATFORMS, type Answers, type Brief, type Plan, type PostDetail, type PostStats, type ScanSummary } from "@/lib/types";
+import {
+  ARCHETYPES,
+  BRAND_STAGES,
+  LAYOUTS,
+  PLATFORMS,
+  SALES_MOTIONS,
+  type Answers,
+  type BrandProfile,
+  type Brief,
+  type Plan,
+  type PostDetail,
+  type PostStats,
+  type ScanSummary,
+} from "@/lib/types";
 
 export type Result = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -548,7 +561,9 @@ export async function startSeoAudit(form: FormData) {
     const address = auditAddress(form.get("website"), w.websiteUrl);
     const own = !!w.websiteUrl && new URL(address).host.replace(/^www\./, "") === new URL(normaliseUrl(w.websiteUrl)).host.replace(/^www\./, "");
     const report = await runSeoAudit(address, own ? w.brandKit?.businessName : undefined);
-    const saved = await prisma.report.create({ data: { workspaceId, kind: "seo", target: report.host, score: report.score, data: toJson(report) }, select: { id: true } });
+    const saved = await withDbRetry(() =>
+      prisma.report.create({ data: { workspaceId, kind: "seo", target: report.host, score: report.score, data: toJson(report) }, select: { id: true } }),
+    );
     return saved.id;
   });
 }
@@ -735,4 +750,73 @@ export async function starterForm() {
     if (await prisma.leadForm.count({ where: { workspaceId } })) return;
     await prisma.leadForm.create({ data: { workspaceId, slug: `${brief.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "hello"}-${code(4)}`, title: `Talk to ${brief.name}`, intro: brief.oneLine, question: "What are you trying to get done?" } });
   });
+}
+
+// ---- Brand Brain & Branches ----
+
+export async function saveBrandProfile(input: BrandProfile) {
+  return run(async (workspaceId) => {
+    const cleanOpt = z.string().trim().max(240).optional().transform((s) => s || undefined);
+    const d = z.object({
+      archetype: z.enum(ARCHETYPES),
+      stage: z.enum(BRAND_STAGES),
+      salesMotion: z.enum(SALES_MOTIONS),
+      ticketSize: z.string().trim().max(120),
+      geography: z.string().trim().max(200),
+      monthlyBudget: z.string().trim().max(120),
+      bottleneck: z.string().trim().max(400),
+      differentiator: z.string().trim().max(400),
+      socialHandles: z.object({
+        instagram: cleanOpt,
+        linkedin: cleanOpt,
+        youtube: cleanOpt,
+        twitter: cleanOpt,
+        facebook: cleanOpt,
+      }),
+    }).parse(input);
+    await prisma.workspace.update({
+      where: { id: workspaceId },
+      data: { brandProfile: toJson({ ...d, updatedAt: new Date().toISOString() }) },
+    });
+    return "Brand profile saved. Audits, Brand Strategy, and GTM will tailor to this.";
+  });
+}
+
+export async function saveBranch(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({
+      name: line(120),
+      city: line(80),
+      address: optional(250),
+      phone: optional(40),
+      pageUrl: optional(300),
+      gbpUrl: optional(400),
+      instagramHandle: optional(80),
+      rating: z.union([z.literal("").transform(() => null), z.coerce.number().min(0).max(5)]).nullish(),
+      reviewCount: whole,
+      reviewNotes: optional(2000),
+    }).parse(Object.fromEntries(form));
+    const pageUrl = d.pageUrl ? normaliseUrl(d.pageUrl) : null;
+    const gbpUrl = d.gbpUrl ? normaliseUrl(d.gbpUrl) : null;
+    await prisma.branch.create({
+      data: {
+        workspaceId,
+        name: d.name,
+        city: d.city,
+        address: d.address ?? null,
+        phone: d.phone ?? null,
+        pageUrl,
+        gbpUrl,
+        instagramHandle: d.instagramHandle ?? null,
+        rating: d.rating ?? null,
+        reviewCount: d.reviewCount ?? null,
+        reviewNotes: d.reviewNotes ?? null,
+      },
+    });
+    return "Branch added";
+  });
+}
+
+export async function deleteBranch(branchId: string) {
+  return run(async (workspaceId) => must((await prisma.branch.deleteMany({ where: { id: id.parse(branchId), workspaceId } })).count));
 }

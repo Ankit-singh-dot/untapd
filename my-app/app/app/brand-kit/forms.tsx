@@ -3,7 +3,16 @@
 /* eslint-disable @next/next/no-img-element -- pictures come from signed-in routes the image optimiser cannot reach */
 import { useRef, useState } from "react";
 import { ActButton, Note, useAct } from "@/components/app/act";
-import { saveBrand, setPictureArchived, uploadPictures } from "@/lib/actions";
+import { saveBrand, saveBrandProfile, setPictureArchived, uploadPictures } from "@/lib/actions";
+import {
+  ARCHETYPES,
+  ARCHETYPE_LABEL,
+  BRAND_STAGES,
+  MOTION_LABEL,
+  SALES_MOTIONS,
+  STAGE_LABEL,
+  type BrandProfile,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Brand = Parameters<typeof saveBrand>[0];
@@ -65,5 +74,61 @@ export function PictureWall({ pictures }: { pictures: { id: string; shows: strin
         </li>
       ))}
     </ul>
+  );
+}
+
+export function BrandProfileForm({ initial }: { initial: BrandProfile }) {
+  const [f, setF] = useState<BrandProfile>(initial);
+  const { pending, result, act } = useAct();
+  const set = (p: Partial<BrandProfile>) => setF((x) => ({ ...x, ...p }));
+  const setHandle = (k: keyof BrandProfile["socialHandles"], v: string) =>
+    setF((x) => ({ ...x, socialHandles: { ...x.socialHandles, [k]: v } }));
+
+  return (
+    <form className="max-w-4xl space-y-5" onSubmit={(e) => { e.preventDefault(); act(() => saveBrandProfile(f)); }}>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <label>
+          <span className="label">Business model</span>
+          <select className="field" value={f.archetype} onChange={(e) => set({ archetype: e.target.value as BrandProfile["archetype"] })}>
+            {ARCHETYPES.map((a) => <option key={a} value={a}>{ARCHETYPE_LABEL[a]}</option>)}
+          </select>
+        </label>
+        <label>
+          <span className="label">Stage</span>
+          <select className="field" value={f.stage} onChange={(e) => set({ stage: e.target.value as BrandProfile["stage"] })}>
+            {BRAND_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
+          </select>
+        </label>
+        <label>
+          <span className="label">How buyers convert</span>
+          <select className="field" value={f.salesMotion} onChange={(e) => set({ salesMotion: e.target.value as BrandProfile["salesMotion"] })}>
+            {SALES_MOTIONS.map((m) => <option key={m} value={m}>{MOTION_LABEL[m]}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <label><span className="label">Ticket size / AOV</span><input className="field" value={f.ticketSize} onChange={(e) => set({ ticketSize: e.target.value })} placeholder="e.g. ₹1,500 AOV or ₹1L/mo retainer" /></label>
+        <label><span className="label">Target geography</span><input className="field" value={f.geography} onChange={(e) => set({ geography: e.target.value })} placeholder="e.g. Mumbai, Pan-India, US" /></label>
+        <label><span className="label">Monthly marketing budget</span><input className="field" value={f.monthlyBudget} onChange={(e) => set({ monthlyBudget: e.target.value })} placeholder="e.g. ₹0 organic / ₹75k ads" /></label>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label><span className="label">Current biggest bottleneck</span><textarea className="field" rows={2} value={f.bottleneck} onChange={(e) => set({ bottleneck: e.target.value })} placeholder="What stops buyers from choosing or trusting you right now?" /></label>
+        <label><span className="label">Core differentiator</span><textarea className="field" rows={2} value={f.differentiator} onChange={(e) => set({ differentiator: e.target.value })} placeholder="What do you do better than anyone else in your space?" /></label>
+      </div>
+      <fieldset className="border-t border-ink/10 pt-4">
+        <legend className="label mb-3">Social handles &amp; profile URLs (used across Social &amp; Brand Audits)</legend>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label><span className="label">Instagram</span><input className="field" value={f.socialHandles.instagram ?? ""} onChange={(e) => setHandle("instagram", e.target.value)} placeholder="@yourbrand" /></label>
+          <label><span className="label">LinkedIn URL</span><input className="field" value={f.socialHandles.linkedin ?? ""} onChange={(e) => setHandle("linkedin", e.target.value)} placeholder="linkedin.com/company/..." /></label>
+          <label><span className="label">YouTube URL or @handle</span><input className="field" value={f.socialHandles.youtube ?? ""} onChange={(e) => setHandle("youtube", e.target.value)} placeholder="@channel" /></label>
+          <label><span className="label">X / Twitter</span><input className="field" value={f.socialHandles.twitter ?? ""} onChange={(e) => setHandle("twitter", e.target.value)} placeholder="@handle" /></label>
+          <label><span className="label">Facebook Page URL</span><input className="field" value={f.socialHandles.facebook ?? ""} onChange={(e) => setHandle("facebook", e.target.value)} placeholder="facebook.com/..." /></label>
+        </div>
+      </fieldset>
+      <div className="flex items-center gap-4">
+        <button className="btn btn-main" disabled={pending}>{pending ? "Saving…" : "Save brand context"}</button>
+        <Note result={result} />
+      </div>
+    </form>
   );
 }

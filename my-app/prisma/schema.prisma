@@ -29,6 +29,10 @@ model Workspace {
   scan              Json?               // Last website read: pages, findings, text used as evidence
   brief             Json?               // Brand brief, every proof point backed by a site quote
   plan              Json?               // Big idea, pillars, channel roles, four-week plan
+  brandProfile      Json?               // Business archetype, ticket size, sales motion, budget, social handles
+  brandStrategy     Json?               // Living brand strategy: positioning, ICPs, messaging house, objections
+  gtmPlan           Json?               // Tailored 90-day GTM: funnel, channel split, phased initiatives
+  vcmoBrief         Json?               // Closed-loop weekly vCMO diagnosis & recommendations
   goalTarget        Int?                // Enquiries wanted in the next 90 days
 
   tasks             Task[]
@@ -36,6 +40,7 @@ model Workspace {
   forms             LeadForm[]
   leads             Lead[]
   competitors       Competitor[]
+  branches          Branch[]
   audits            SiteAudit[]
   reports           Report[]
   metrics           MetricEntry[]
@@ -598,16 +603,40 @@ model SendingDomain {
   @@unique([workspaceId, domain])
 }
 
-// SEO and brand audits: the whole result, kept so it can be shown, compared and downloaded
+// SEO, brand, social and branch audits: the whole result, kept so it can be shown, compared and downloaded
 model Report {
   id          String    @id @default(cuid())
   workspaceId String
-  kind        String    // "seo" | "brand"
-  target      String    // Website, and Instagram handle for brand audits
+  kind        String    // "seo" | "brand" | "social" | "branch"
+  target      String    // Website, social handles, or branch set
   score       Int
   data        Json
   createdAt   DateTime  @default(now())
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, kind, createdAt])
+}
+
+// Physical outlets, clinics, stores or regional branches for local & branch audits
+model Branch {
+  id              String    @id @default(cuid())
+  workspaceId     String
+  name            String
+  city            String
+  address         String?
+  phone           String?
+  pageUrl         String?
+  gbpUrl          String?
+  instagramHandle String?
+  rating          Float?
+  reviewCount     Int?
+  reviewNotes     String?   @db.Text
+  score           Int?
+  lastAudit       Json?
+  auditedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
 }

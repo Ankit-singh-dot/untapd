@@ -169,6 +169,140 @@ export interface BrandReport {
   social: InstagramSnapshot | null;
   socialNote?: string;
   strategy: Strategy | null;
+  competitive?: {
+    differentiationScore: number;
+    vsCompetitors: string;
+    trustSignals: string[];
+    missingTrust: string[];
+    objectionGaps: string[];
+  };
+  contactedAt?: string;
+}
+
+// ---- Social ----
+
+export interface SocialPostSample {
+  caption: string;
+  format: string;
+  likes: number;
+  comments: number;
+  shares?: number;
+  reach?: number;
+  views?: number;
+  when: string;
+  link?: string;
+}
+
+export interface SocialPlatformSnapshot {
+  platform: "INSTAGRAM" | "LINKEDIN" | "YOUTUBE" | "TWITTER" | "FACEBOOK";
+  handle: string;
+  url?: string;
+  source: "oauth_api" | "public_feed" | "snapshot_input" | "site_link" | "csv_export";
+  followers?: number;
+  postsPerWeek?: number;
+  engagementRate?: number;
+  bio?: string;
+  linkInBio?: string;
+  recentHooks: string[];
+  formatMix: { format: string; share: number }[];
+  topPosts?: SocialPostSample[];
+  worstPosts?: SocialPostSample[];
+  visualGridRead?: string;
+  contentBreakdown?: { category: string; sharePct: number }[];
+  notes?: string;
+}
+
+export interface SocialReport {
+  kind: "social";
+  host: string;
+  brandName: string;
+  checkedAt: string;
+  score: number;
+  summary: string;
+  sections: Section[];
+  topFixes: Fix[];
+  platforms: SocialPlatformSnapshot[];
+  channelScorecard?: {
+    channel: string;
+    scoreOutOf10: number;
+    whatWorks: string;
+    biggestLeak: string;
+  }[];
+  postAutopsy?: {
+    totalAnalyzed: number;
+    mixSummary: string;
+    bestPostLesson: string;
+    worstPostLesson: string;
+    visualGridVerdict: string;
+  };
+  paidAdsSummary?: {
+    spend: number;
+    currency: string;
+    impressions: number;
+    clicks: number;
+    ctr: number;
+    cpc: number;
+    activeCampaigns: number;
+    verdict: string;
+  };
+  consistencyGaps?: {
+    claimOrFact: string;
+    discrepancy: string;
+    fix: string;
+  }[];
+  contentDna: {
+    dominantThemes: string[];
+    missingPillars: string[];
+    hookVerdict: string;
+    formatVerdict: string;
+    funnelVerdict: string;
+    recommendedCadence: { platform: string; role: string; frequency: string; bestFormats: string[] }[];
+  };
+  competitorBenchmark?: {
+    competitor: string;
+    whatTheyDoBetter: string;
+    gapYouCanOwn: string;
+  }[];
+  bioRewrites: { platform: string; current: string; rewritten: string }[];
+  sprint14Days: { day: string; platform: string; format: string; hook: string; pillar: string }[];
+  contactedAt?: string;
+}
+
+// ---- Branch / Local ----
+
+export interface BranchAuditItem {
+  id?: string;
+  name: string;
+  city: string;
+  address?: string;
+  phone?: string;
+  pageUrl?: string;
+  gbpUrl?: string;
+  instagramHandle?: string;
+  rating?: number;
+  reviewCount?: number;
+  score: number;
+  napMatch: "pass" | "warn" | "fail" | "unknown";
+  hasLocalSchema: boolean;
+  hasLocalCta: boolean;
+  cityInTitle: boolean;
+  topIssue: string;
+  quickFix: string;
+  reviewThemes?: { praise: string[]; complaints: string[] };
+}
+
+export interface BranchReport {
+  kind: "branch";
+  host: string;
+  brandName: string;
+  checkedAt: string;
+  score: number;
+  summary: string;
+  sections: Section[];
+  topFixes: Fix[];
+  branches: BranchAuditItem[];
+  consistencyNotes: string[];
+  localPlaybook: { title: string; impact: Impact; action: string }[];
   contactedAt?: string;
 }
 

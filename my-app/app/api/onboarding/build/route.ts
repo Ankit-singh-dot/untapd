@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { getWorkspaceId } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { prisma, withDbRetry } from "@/lib/prisma";
 import { streamEvents } from "@/lib/stream";
 import { toJson } from "@/lib/json";
 import { marketRules, writePlan, writePost } from "@/lib/strategist";
-import { isPortrait, type Answers, type Brief, type ScanSummary } from "@/lib/types";
+import { inferBrandProfile } from "@/lib/brand-brain";
+import { isPortrait, type Answers, type BrandProfile, type Brief, type ScanSummary } from "@/lib/types";
 import { addDays, dayKey, getTimeZone, POST_TIME, zoned } from "@/lib/time";
 
 export const maxDuration = 180;
@@ -61,10 +62,28 @@ export async function POST(request: Request) {
       data: { workspaceId, title: campaign, status: "active", goal: answers.goal, idea: plan.idea, startDate: zoned(start, "00:00", tz), endDate: zoned(addDays(start, 27), "23:59", tz) },
     });
     const open = new Set((await prisma.task.findMany({ where: { workspaceId, doneAt: null }, select: { title: true } })).map((t) => t.title));
-    await prisma.$transaction([
-      prisma.workspace.update({ where: { id: workspaceId }, data: { answers: toJson({ ...answers, bookingUrl: kept }), plan: toJson(plan), goalTarget: answers.goalTarget ?? null } }),
-      prisma.task.createMany({ data: tasks.filter((t) => !open.has(t.title)).map((t) => ({ workspaceId, title: t.title, why: t.why, area: t.area, week: Math.round(t.week), minutes: Math.round(t.minutes) })) }),
-    ]);
+    const existingProfile = workspace.brandProfile as unknown as BrandProfile | null;
+    const enrichedProfile = existingProfile
+      ? {
+          ...existingProfile,
+          bottleneck: answers.objection || existingProfile.bottleneck,
+          updatedAt: new Date().toISOString(),
+        }
+      : await inferBrandProfile({ brief, socials: scan?.socials, siteText: scan?.text, answers });
+    await withDbRetry(() =>
+      prisma.$transaction([
+        prisma.workspace.update({
+          where: { id: workspaceId },
+          data: {
+            answers: toJson({ ...answers, bookingUrl: kept }),
+            plan: toJson(plan),
+            brandProfile: toJson(enrichedProfile),
+            goalTarget: answers.goalTarget ?? null,
+          },
+        }),
+        prisma.task.createMany({ data: tasks.filter((t) => !open.has(t.title)).map((t) => ({ workspaceId, title: t.title, why: t.why, area: t.area, week: Math.round(t.week), minutes: Math.round(t.minutes) })) }),
+      ]),
+    );
     send({ t: "plan", plan, campaign, tasks, posts: posts.map((p) => ({ platform: p.platform, format: p.format, angle: p.angle })) });
 
     let made = 0;
