@@ -25,6 +25,7 @@ import type { AnyReport, BrandReport, SocialReport } from "@/lib/audit/types";
 import { serviceReady, service } from "@/lib/mail/service";
 import { discoverInstagram, instagramHandle } from "@/lib/social/instagram-discovery";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
+import { writeBrandStrategy } from "@/lib/strategy-engine";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
 import { getTimeZone, zoned, POST_TIME, addDays, dayKey } from "@/lib/time";
 import {
@@ -35,6 +36,7 @@ import {
   SALES_MOTIONS,
   type Answers,
   type BrandProfile,
+  type BrandStrategy,
   type Brief,
   type Plan,
   type PostDetail,
@@ -74,7 +76,17 @@ async function context(workspaceId: string) {
   const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, include: { preferences: true } });
   const brief = w.brief as unknown as Brief | null;
   if (!brief) throw new Error("Set up your brand first, so there is something true to write from.");
-  return { w, brief, answers: w.answers as unknown as Answers | null, plan: w.plan as unknown as Plan | null, scan: w.scan as unknown as ScanSummary | null, avoid: w.preferences?.avoidWords ?? [], market: marketRules(w.preferences) };
+  const strategy = w.brandStrategy as unknown as BrandStrategy | null;
+  return {
+    w,
+    brief,
+    answers: w.answers as unknown as Answers | null,
+    plan: w.plan as unknown as Plan | null,
+    strategy,
+    scan: w.scan as unknown as ScanSummary | null,
+    avoid: w.preferences?.avoidWords ?? [],
+    market: marketRules(w.preferences),
+  };
 }
 
 async function ownAsset(workspaceId: string, assetId?: string | null) {
@@ -122,7 +134,7 @@ export async function clearChecks(postId: string) {
 export async function rewritePost(postId: string, note: string) {
   return run(async (workspaceId) => {
     const ask = z.string().trim().min(3, "Say what should change").max(400).parse(note);
-    const { brief, answers, plan, scan, avoid, market } = await context(workspaceId);
+    const { brief, answers, plan, strategy, scan, avoid, market } = await context(workspaceId);
     const post = await prisma.post.findFirst({ where: { id: postId, workspaceId } });
     if (!post) throw new Error("That post is no longer here.");
     const old = (post.detail as PostDetail | null) ?? {};
@@ -133,7 +145,7 @@ export async function rewritePost(postId: string, note: string) {
       angle: `${post.headline}. Current text: ${post.bodyText.slice(0, 1200)}`,
       pillar: old.pillar ?? "", proof: brief.proof.findIndex((p) => p.quote === old.sourceQuote) + 1, picture: 0, layout: "band", fromAnswer: old.fromAnswer ?? "", day: 0, opening: 0,
     };
-    const copy = await writePost({ brief, answers, idea, bigIdea: plan?.idea ?? brief.oneLine, shows: asset?.description ?? undefined, avoid, market, note: ask, siteText: scan?.text ?? "" });
+    const copy = await writePost({ brief, answers, idea, bigIdea: strategy?.positioning.statement ?? plan?.idea ?? brief.oneLine, shows: asset?.description ?? undefined, avoid, market, note: ask, siteText: scan?.text ?? "" });
     await prisma.post.update({ where: { id: postId }, data: { headline: copy.headline, overlay: copy.overlay, bodyText: copy.body, detail: toJson(copy.detail), status: "PENDING_REVIEW" } });
     return "Rewritten";
   });
@@ -142,12 +154,12 @@ export async function rewritePost(postId: string, note: string) {
 export async function draftPost(form: FormData) {
   return run(async (workspaceId) => {
     const d = z.object({ platform: z.enum(PLATFORMS).exclude(["YOUTUBE"]), format: z.enum(["STILL_IMAGE", "CAROUSEL"]).catch("STILL_IMAGE"), angle: line(600), day, campaignId: optional(64), assetId: optional(64) }).parse(Object.fromEntries(form));
-    const { brief, answers, plan, scan, avoid, market } = await context(workspaceId);
+    const { brief, answers, plan, strategy, scan, avoid, market } = await context(workspaceId);
     const asset = await ownAsset(workspaceId, d.assetId);
     if (d.campaignId) must(await prisma.campaign.count({ where: { id: d.campaignId, workspaceId } }));
     const format = d.platform === "EMAIL" ? "EMAIL" : d.platform === "BLOG" ? "BLOG_POST" : d.format;
     const idea: PostIdea = { platform: d.platform, format, angle: d.angle, pillar: "", proof: 0, picture: 0, layout: asset ? "band" : "type", fromAnswer: "", day: 0, opening: 1 };
-    const copy = await writePost({ brief, answers, idea, bigIdea: plan?.idea ?? brief.oneLine, shows: asset?.description ?? undefined, avoid, market, siteText: `${scan?.text ?? ""} ${d.angle}` });
+    const copy = await writePost({ brief, answers, idea, bigIdea: strategy?.positioning.statement ?? plan?.idea ?? brief.oneLine, shows: asset?.description ?? undefined, avoid, market, siteText: `${scan?.text ?? ""} ${d.angle}` });
     await prisma.post.create({ data: { workspaceId, campaignId: d.campaignId, platform: d.platform, format, headline: copy.headline, overlay: copy.overlay, bodyText: copy.body, layout: idea.layout, assetId: asset?.id, detail: toJson(copy.detail), status: "PENDING_REVIEW", scheduledFor: zoned(d.day, POST_TIME[d.platform], await getTimeZone()) } });
     return "Draft added to the calendar";
   });
@@ -1064,4 +1076,132 @@ export async function saveBranch(form: FormData) {
 
 export async function deleteBranch(branchId: string) {
   return run(async (workspaceId) => must((await prisma.branch.deleteMany({ where: { id: id.parse(branchId), workspaceId } })).count));
+}
+
+async function ensureFreshSocialIntelligence(workspaceId: string) {
+  const dayAgo = new Date(Date.now() - 24 * 3_600_000);
+  const recent = await prisma.report.findFirst({
+    where: { workspaceId, kind: "social", createdAt: { gte: dayAgo } },
+    select: { id: true },
+  });
+  if (recent) return;
+  const [brain, connected] = await Promise.all([
+    buildBrandBrain(workspaceId),
+    prisma.integration.count({
+      where: { workspaceId, isConnected: true, platform: { in: ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "YOUTUBE"] } },
+    }),
+  ]);
+  const h = brain.profile.socialHandles;
+  if (!connected && !h.instagram && !h.facebook && !h.linkedin && !h.youtube) return;
+  try {
+    const host = brain.websiteUrl ? new URL(normaliseUrl(brain.websiteUrl)).host : brain.name;
+    const report = await runSocialAudit({
+      workspaceId,
+      brandName: brain.name,
+      host,
+      websiteUrl: brain.websiteUrl,
+      websiteOneLine: brain.brandKit?.elevatorPitch || brain.brief?.oneLine,
+      websiteSocialLinks: brain.scan?.socials ?? [],
+      profile: {
+        archetype: brain.profile.archetype,
+        ticketSize: brain.profile.ticketSize,
+        salesMotion: brain.profile.salesMotion,
+        geography: brain.profile.geography,
+        differentiator: brain.profile.differentiator,
+        elevatorPitch: brain.brandKit?.elevatorPitch || brain.brief?.oneLine,
+        audience: brain.brandKit?.targetAudience || brain.brief?.audience,
+      },
+      handles: h,
+      competitors: brain.competitors.map((c) => ({ name: c.name, url: c.url, says: c.read?.says, gaps: c.read?.gaps })),
+      tz: await getTimeZone(),
+    });
+    const target = report.platforms.map((p) => p.handle).filter(Boolean).slice(0, 3).join(" · ") || host;
+    await withDbRetry(() =>
+      prisma.report.create({ data: { workspaceId, kind: "social", target, score: report.score, data: toJson(report) } }),
+    );
+  } catch (e) {
+    console.warn("Auto social sync skipped:", e instanceof Error ? e.message : e);
+  }
+}
+
+export async function generateBrandStrategy(formOrNote?: FormData | string) {
+  return run(async (workspaceId) => {
+    const rawNote = typeof formOrNote === "string"
+      ? formOrNote
+      : formOrNote instanceof FormData
+        ? String(formOrNote.get("focusNote") ?? "")
+        : "";
+    const focusNote = rawNote.trim().slice(0, 800) || undefined;
+    await ensureFreshSocialIntelligence(workspaceId);
+    const brain = await buildBrandBrain(workspaceId);
+    const strategy = await writeBrandStrategy(brain, focusNote);
+    await withDbRetry(() =>
+      prisma.workspace.update({
+        where: { id: workspaceId },
+        data: { brandStrategy: toJson(strategy) },
+      }),
+    );
+    return "Brand Strategy synthesized from your site, live social channels, and audits";
+  });
+}
+
+export async function saveBrandStrategy(input: BrandStrategy) {
+  return run(async (workspaceId) => {
+    const s = z.object({
+      diagnosis: z.object({ currentReality: line(1000), coreConstraint: line(600), strategicBet: line(600) }),
+      positioning: z.object({
+        category: line(160),
+        forWhom: line(300),
+        need: line(300),
+        uniqueMechanism: line(300),
+        statement: line(600),
+        oldWay: line(400),
+        newWay: line(400),
+      }),
+      icps: z.array(z.object({
+        name: line(120),
+        roleOrProfile: line(240),
+        pain: line(400),
+        trigger: line(300),
+        desiredOutcome: line(300),
+        whereTheyHangOut: line(240),
+      })).min(1).max(4),
+      competitiveWedge: z.array(z.object({
+        againstWhom: line(160),
+        marketGap: line(400),
+        ourWedge: line(400),
+        proofToLeadWith: z.string().trim().max(400),
+      })).min(1).max(5),
+      messaging: z.object({
+        tagline: line(160),
+        pitch10s: line(300),
+        pitch30s: line(800),
+        pillars: z.array(z.object({
+          name: line(120),
+          narrative: line(600),
+          proofQuote: z.string().trim().max(400),
+          formats: z.array(z.string().trim().max(60)).max(6),
+          sampleAngles: z.array(z.string().trim().max(240)).max(6),
+        })).min(1).max(5),
+        objections: z.array(z.object({
+          objection: line(300),
+          rootFear: line(300),
+          counterMessage: line(500),
+          proof: z.string().trim().max(300),
+        })).min(1).max(6),
+      }),
+      voiceAndVisual: z.object({
+        toneTraits: z.array(z.string().trim().max(60)).max(6),
+        weSoundLike: z.array(z.string().trim().max(300)).max(5),
+        neverSoundLike: z.array(z.string().trim().max(300)).max(5),
+        visualDirection: line(600),
+        channelVoice: z.array(z.object({ channel: line(60), shift: line(300) })).max(6),
+      }),
+    }).parse(input);
+    await prisma.workspace.update({
+      where: { id: workspaceId },
+      data: { brandStrategy: toJson({ ...s, updatedAt: new Date().toISOString() }) },
+    });
+    return "Brand Strategy saved";
+  });
 }
