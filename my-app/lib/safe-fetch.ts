@@ -102,7 +102,10 @@ export async function safeFetch(
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length; // Counted after decompression, so a zip bomb stops here too.
           if (size > maxBytes) {
-            request.destroy(new Error("That file is too large"));
+            // Settled here: once the response has started, destroying the request emits no error to wait for.
+            clearTimeout(timer);
+            reject(new Error("That file is too large"));
+            request.destroy();
             decoder?.destroy();
             return;
           }
@@ -122,7 +125,11 @@ export async function safeFetch(
         response.on("error", reject);
       },
     );
-    const timer = setTimeout(() => request.destroy(new Error("The site took too long to answer")), timeout);
+    const timer = setTimeout(() => {
+      const error = new Error("The site took too long to answer");
+      reject(error);
+      request.destroy(error);
+    }, timeout);
     request.on("error", (error) => {
       clearTimeout(timer);
       reject(error);

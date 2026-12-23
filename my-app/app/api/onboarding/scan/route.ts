@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { getWorkspaceId } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { prisma, withDbRetry } from "@/lib/prisma";
 import { streamEvents } from "@/lib/stream";
 import { toJson } from "@/lib/json";
+import { inferBrandProfile } from "@/lib/brand-brain";
 import type { ScanSummary } from "@/lib/types";
 import { describePictures, writeBrief } from "@/lib/strategist";
 import {
@@ -143,13 +144,19 @@ export async function POST(request: Request) {
 }
 
 async function save(workspaceId: string, url: string | null, scan: ScanSummary, brief: Awaited<ReturnType<typeof writeBrief>>) {
-  await prisma.$transaction([
-    prisma.workspace.update({ where: { id: workspaceId }, data: { name: brief.name, websiteUrl: url, scan: toJson(scan), brief: toJson(brief) } }),
-    prisma.brandKit.upsert({
-      where: { workspaceId },
-      create: { workspaceId, businessName: brief.name, businessType: "Services", elevatorPitch: brief.oneLine, targetAudience: brief.audience, brandVoice: brief.voice.words.join(", ") },
-      update: { businessName: brief.name, elevatorPitch: brief.oneLine, targetAudience: brief.audience, brandVoice: brief.voice.words.join(", ") },
-    }),
-    prisma.contentPreference.upsert({ where: { workspaceId }, create: { workspaceId, avoidWords: [], primaryLocations: [] }, update: {} }),
-  ]);
+  const existing = await withDbRetry(() => prisma.workspace.findUnique({ where: { id: workspaceId }, select: { brandProfile: true } }));
+  const profile = existing?.brandProfile
+    ? existing.brandProfile
+    : toJson(await inferBrandProfile({ brief, socials: scan.socials, siteText: scan.text }));
+  await withDbRetry(() =>
+    prisma.$transaction([
+      prisma.workspace.update({ where: { id: workspaceId }, data: { name: brief.name, websiteUrl: url, scan: toJson(scan), brief: toJson(brief), brandProfile: profile } }),
+      prisma.brandKit.upsert({
+        where: { workspaceId },
+        create: { workspaceId, businessName: brief.name, businessType: "Services", elevatorPitch: brief.oneLine, targetAudience: brief.audience, brandVoice: brief.voice.words.join(", ") },
+        update: { businessName: brief.name, elevatorPitch: brief.oneLine, targetAudience: brief.audience, brandVoice: brief.voice.words.join(", ") },
+      }),
+      prisma.contentPreference.upsert({ where: { workspaceId }, create: { workspaceId, avoidWords: [], primaryLocations: [] }, update: {} }),
+    ]),
+  );
 }

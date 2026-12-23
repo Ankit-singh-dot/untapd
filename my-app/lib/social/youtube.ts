@@ -1,4 +1,5 @@
-import { google } from "googleapis";
+import { OAuth2Client } from "googleapis-common";
+import { youtube_v3 } from "googleapis/build/src/apis/youtube/v3";
 
 const clientId = process.env.YOUTUBE_CLIENT_ID || "";
 const clientSecret = process.env.YOUTUBE_CLIENT_SECRET || "";
@@ -10,7 +11,7 @@ export const getYouTubeCallbackUrl = () => {
 };
 
 export const getGoogleOAuthClient = () => {
-  return new google.auth.OAuth2(
+  return new OAuth2Client(
     clientId,
     clientSecret,
     getYouTubeCallbackUrl()
@@ -26,7 +27,7 @@ export const getYouTubeClient = (
     access_token: accessToken,
     refresh_token: refreshToken || undefined,
   });
-  return google.youtube({ version: "v3", auth });
+  return new youtube_v3.Youtube({ auth });
 };
 
 export const getYouTubeAuthUrl = (state: string) => {
@@ -53,7 +54,7 @@ export const exchangeYouTubeCode = async (code: string) => {
   oauth2Client.setCredentials(tokens);
 
   // Fetch YouTube Channel Information
-  const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+  const youtube = new youtube_v3.Youtube({ auth: oauth2Client });
   const channelRes = await youtube.channels.list({
     part: ["snippet", "contentDetails", "statistics"],
     mine: true,

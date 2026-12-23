@@ -117,3 +117,239 @@ export function engagementRate(s: PostStats | null | undefined) {
   if (!s?.views) return null;
   return ((s.likes ?? 0) + (s.comments ?? 0) + (s.reposts ?? 0)) / s.views;
 }
+
+// ---- Brand Brain, Brand Strategy, GTM & vCMO ----
+
+export const ARCHETYPES = ["B2B_SERVICE", "D2C_BRAND", "LOCAL_MULTI_BRANCH", "SAAS_TECH", "MARKETPLACE_COMMUNITY"] as const;
+export type BusinessArchetype = (typeof ARCHETYPES)[number];
+export const ARCHETYPE_LABEL: Record<BusinessArchetype, string> = {
+  B2B_SERVICE: "B2B & Advisory / Services",
+  D2C_BRAND: "D2C & Consumer Brand",
+  LOCAL_MULTI_BRANCH: "Local & Multi-Branch Retail / Clinics / Hospitality",
+  SAAS_TECH: "SaaS & Tech Product",
+  MARKETPLACE_COMMUNITY: "Marketplace / App / Community",
+};
+
+export const BRAND_STAGES = ["PRE_LAUNCH", "EARLY_TRACTION", "SCALING", "REBRANDING"] as const;
+export type BrandStage = (typeof BRAND_STAGES)[number];
+export const STAGE_LABEL: Record<BrandStage, string> = {
+  PRE_LAUNCH: "Pre-launch / New market entry",
+  EARLY_TRACTION: "Early traction (finding repeatability)",
+  SCALING: "Scaling predictable demand",
+  REBRANDING: "Repositioning / Category expansion",
+};
+
+export const SALES_MOTIONS = ["BOOK_CALL_DEMO", "DIRECT_CHECKOUT", "WHATSAPP_DM", "WALK_IN_FOOTFALL", "PARTNERSHIP_ENTERPRISE"] as const;
+export type SalesMotion = (typeof SALES_MOTIONS)[number];
+export const MOTION_LABEL: Record<SalesMotion, string> = {
+  BOOK_CALL_DEMO: "Book a call / Discovery demo",
+  DIRECT_CHECKOUT: "Direct online checkout / App install",
+  WHATSAPP_DM: "WhatsApp / Instagram DM conversation",
+  WALK_IN_FOOTFALL: "Store / Branch visit & local bookings",
+  PARTNERSHIP_ENTERPRISE: "Enterprise / Channel partnerships",
+};
+
+export interface BrandProfile {
+  archetype: BusinessArchetype;
+  stage: BrandStage;
+  salesMotion: SalesMotion;
+  ticketSize: string;
+  geography: string;
+  monthlyBudget: string;
+  bottleneck: string;
+  differentiator: string;
+  socialHandles: {
+    instagram?: string;
+    linkedin?: string;
+    youtube?: string;
+    twitter?: string;
+    facebook?: string;
+  };
+  updatedAt?: string;
+}
+
+export interface BrandStrategy {
+  diagnosis: {
+    currentReality: string;
+    coreConstraint: string;
+    strategicBet: string;
+  };
+  positioning: {
+    category: string;
+    forWhom: string;
+    need: string;
+    uniqueMechanism: string;
+    statement: string;
+    oldWay: string;
+    newWay: string;
+  };
+  icps: {
+    name: string;
+    roleOrProfile: string;
+    pain: string;
+    trigger: string;
+    desiredOutcome: string;
+    whereTheyHangOut: string;
+  }[];
+  competitiveWedge: {
+    againstWhom: string;
+    marketGap: string;
+    ourWedge: string;
+    proofToLeadWith: string;
+  }[];
+  messaging: {
+    tagline: string;
+    pitch10s: string;
+    pitch30s: string;
+    pillars: {
+      name: string;
+      narrative: string;
+      proofQuote: string;
+      formats: string[];
+      sampleAngles: string[];
+    }[];
+    objections: {
+      objection: string;
+      rootFear: string;
+      counterMessage: string;
+      proof: string;
+    }[];
+  };
+  voiceAndVisual: {
+    toneTraits: string[];
+    weSoundLike: string[];
+    neverSoundLike: string[];
+    visualDirection: string;
+    channelVoice: { channel: string; shift: string }[];
+  };
+  updatedAt: string;
+}
+
+export const GTM_MOTIONS = ["INBOUND_PIPELINE", "D2C_GROWTH", "LOCAL_EXPANSION", "PRODUCT_RELAUNCH", "COMMUNITY_EVENT_LAUNCH"] as const;
+export type GtmMotion = (typeof GTM_MOTIONS)[number];
+export const GTM_MOTION_LABEL: Record<GtmMotion, string> = {
+  INBOUND_PIPELINE: "Inbound Pipeline & Authority Engine",
+  D2C_GROWTH: "D2C Launch & Acquisition Sprint",
+  LOCAL_EXPANSION: "Local / Multi-Branch Footfall & Bookings",
+  PRODUCT_RELAUNCH: "Product / Category Relaunch",
+  COMMUNITY_EVENT_LAUNCH: "Community, Cohort & Two-Sided Event Launch",
+};
+
+export interface GtmInitiative {
+  id: string;
+  title: string;
+  area: string;
+  why: string;
+  deliverableType: "task" | "campaign" | "lead_form" | "mail_sequence" | "content_sprint";
+  minutes?: number;
+  deployedAt?: string;
+}
+
+export interface GtmHeroCampaign {
+  id: string;
+  name: string;
+  hookLine: string;
+  concept: string;
+  timing: string;
+  channels: string[];
+  deployedAt?: string;
+}
+
+export interface GtmPlan {
+  motion: GtmMotion;
+  objective: string;
+  horizonDays: number;
+  targetMetric: string;
+  recommendedSpine?: string;
+  strategicOptions?: {
+    name: string;
+    thesis: string;
+    strength: string;
+    risk: string;
+    budgetFit: "High" | "Medium" | "Low";
+    chosen?: boolean;
+  }[];
+  workingBackwards?: {
+    formula: string;
+    steps: { stage: string; volume: string; rate: string; note: string }[];
+    monthlyTargets: { month: string; focus: string; target: string; gate: string }[];
+  };
+  offerLadder?: {
+    tier: string;
+    priceOrHook: string;
+    channel: string;
+    job: string;
+  }[];
+  conversionLevers?: {
+    step: string;
+    currentLeak: string;
+    fix: string;
+    kpi: string;
+  }[];
+  targetSegments: {
+    segment: string;
+    priority: "Primary" | "Secondary";
+    whyNow: string;
+    hook: string;
+  }[];
+  funnel: {
+    tofu: { goal: string; offers: string[]; channels: string[] };
+    mofu: { goal: string; assets: string[]; nurtureHook: string };
+    bofu: { goal: string; primaryOffer: string; cta: string; followUpSla: string };
+    retention: { goal: string; loop: string };
+  };
+  channels: {
+    channel: string;
+    role: "Create Demand" | "Capture Demand" | "Convert" | "Retain";
+    whyThisBrand: string;
+    rhythm: string;
+    budgetSharePct: number;
+    primaryKpi: string;
+  }[];
+  heroCampaigns?: GtmHeroCampaign[];
+  contentSystem?: {
+    mixRule: string;
+    series: { name: string; format: string; angle: string }[];
+    seasonalHooks: { window: string; hook: string; offer: string }[];
+  };
+  phases: {
+    phase: number;
+    name: string;
+    window: string;
+    goal: string;
+    initiatives: GtmInitiative[];
+  }[];
+  ecosystemPlays: {
+    play: string;
+    category: "Partnerships" | "Creators" | "PR & Community" | "In-Film / Cultural";
+    whyFit: string;
+    firstStep: string;
+  }[];
+  claimsGuardrails?: {
+    claimOrIssue: string;
+    risk: string;
+    approvedWording: string;
+  }[];
+  risksAndContingencies?: {
+    risks: { risk: string; mitigation: string }[];
+    ifBehind: { trigger: string; firstAction: string }[];
+    dependencies: string[];
+  };
+  updatedAt: string;
+}
+
+export interface VcmoBrief {
+  headline: string;
+  verdict: string;
+  working: string[];
+  leaking: string[];
+  adjustments: {
+    id: string;
+    title: string;
+    rationale: string;
+    area: string;
+    actionKind: "task" | "post" | "campaign";
+    appliedAt?: string;
+  }[];
+  generatedAt: string;
+}

@@ -1,9 +1,10 @@
 import { ActButton, ActForm } from "@/components/app/act";
 import { Empty, PageHead, Section } from "@/components/app/kit";
-import { deleteMetric, saveMetric } from "@/lib/actions";
+import { applyVcmoAdjustment, deleteMetric, refreshVcmoBrief, saveMetric } from "@/lib/actions";
 import { getWorkspace } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { addDays, dayKey, getTimeZone, showDay, zoned } from "@/lib/time";
+import type { VcmoBrief } from "@/lib/types";
 import { DayBars } from "./day-bars";
 
 export default async function ResultsPage() {
@@ -30,9 +31,54 @@ export default async function ResultsPage() {
   for (const l of leads) { const r = row(l.link?.source ?? l.source); r.leads++; if (l.stage === "WON") r.won++; }
   for (const m of metrics) { const r = row(m.channel); r.reach += m.reach ?? 0; r.spend += m.spend ?? 0; }
   const n = (x: number) => x.toLocaleString("en-IN");
+  const vcmo = w.vcmoBrief as unknown as VcmoBrief | null;
   return (
     <div className="space-y-14">
-      <PageHead title={leads.length ? `${leads.length} ${leads.length === 1 ? "lead" : "leads"} in 30 days` : "Results"}>Clicks and leads are counted for you. Reach and spend are what you type in from each platform, until an account is connected.</PageHead>
+      <PageHead
+        title={leads.length ? `${leads.length} ${leads.length === 1 ? "lead" : "leads"} in 30 days` : "Results"}
+        action={<ActButton className="btn btn-main" run={refreshVcmoBrief} busy="Analyzing workspace…">{vcmo ? "Refresh vCMO review" : "Run vCMO growth review"}</ActButton>}
+      >
+        Clicks and leads are counted for you. Run the vCMO review to turn live channel numbers, win/loss notes, and audit scores into next week&rsquo;s adjustments.
+      </PageHead>
+
+      {vcmo && (
+        <Section title="vCMO growth diagnosis" aside={`Reviewed ${showDay(new Date(vcmo.generatedAt), tz)}`}>
+          <div className="sheet p-6">
+            <h2 className="font-display text-2xl font-medium tracking-[-0.02em]">{vcmo.headline}</h2>
+            <p className="quiet mt-2 max-w-3xl leading-relaxed">{vcmo.verdict}</p>
+            <div className="mt-6 grid gap-6 md:grid-cols-2">
+              <div className="border-t border-ink/10 pt-3">
+                <p className="font-medium text-[#15803d]">Working</p>
+                <ul className="mt-2 space-y-1.5 text-[0.9375rem]">{vcmo.working.map((x) => <li key={x}>✓ {x}</li>)}</ul>
+              </div>
+              <div className="border-t border-ink/10 pt-3">
+                <p className="font-medium text-[#b45309]">Leaking</p>
+                <ul className="mt-2 space-y-1.5 text-[0.9375rem]">{vcmo.leaking.map((x) => <li key={x}>! {x}</li>)}</ul>
+              </div>
+            </div>
+            {vcmo.adjustments.length > 0 && (
+              <div className="mt-6 border-t border-ink/10 pt-4">
+                <p className="mb-3 font-medium">Recommended adjustments</p>
+                <ul className="divide-y divide-ink/10">
+                  {vcmo.adjustments.map((adj) => (
+                    <li key={adj.id} className="flex flex-wrap items-center justify-between gap-4 py-3">
+                      <div className="max-w-2xl">
+                        <p className="font-medium">{adj.title}</p>
+                        <p className="quiet text-sm">{adj.rationale}</p>
+                      </div>
+                      {adj.appliedAt ? (
+                        <span className="text-sm font-medium text-[#15803d]">✓ Applied</span>
+                      ) : (
+                        <ActButton className="btn btn-line" run={applyVcmoAdjustment.bind(null, adj.id)} busy="Applying…">Apply to workspace</ActButton>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
       <dl className="grid grid-cols-2 gap-x-8 gap-y-7 sm:grid-cols-3 xl:grid-cols-6">
         {([["Posts out", n(posted)], ["Link clicks", n(clicks.length)], ["Leads", n(leads.length)], ["Won", n(won.length)], ["Won value", n(revenue)], ["Cost per lead", spend && leads.length ? n(Math.round(spend / leads.length)) : "No spend yet"]] as const).map(([k, v]) => <div key={k}><dt className="quiet text-[0.9375rem]">{k}</dt><dd className={v.length > 9 ? "mt-2 text-lg" : "font-display text-4xl font-medium tracking-[-0.03em]"}>{v}</dd></div>)}
       </dl>

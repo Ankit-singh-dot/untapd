@@ -6,7 +6,7 @@ import { getWorkspace } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import type { Finding } from "@/lib/site";
 import { addDays, dayKey, getTimeZone, showDay, zoned } from "@/lib/time";
-import { PLATFORM_LABEL, STATUS_LABEL, type Answers } from "@/lib/types";
+import { PLATFORM_LABEL, STATUS_LABEL, type Answers, type BrandStrategy, type GtmPlan, type VcmoBrief } from "@/lib/types";
 import { toView } from "@/lib/view";
 
 const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
@@ -47,6 +47,9 @@ export default async function TodayPage() {
   const fix = (audit?.findings as unknown as Finding[] | undefined)?.find((f) => f.level === "fix");
   const tomorrow = addDays(dayKey(now, tz), 1);
   const dayName = (key: string, label: string) => (key === dayKey(now, tz) ? "Today" : key === tomorrow ? "Tomorrow" : label);
+  const strategy = w.brandStrategy as unknown as BrandStrategy | null;
+  const gtm = w.gtmPlan as unknown as GtmPlan | null;
+  const vcmo = w.vcmoBrief as unknown as VcmoBrief | null;
 
   return (
     <div className="space-y-14">
@@ -57,8 +60,33 @@ export default async function TodayPage() {
           {late.length > 0 && <Link className="btn btn-main" href={`/app/posts/${late[0].id}`}>Post it now</Link>}
           {newLeads > 0 && <Link className={late.length ? "btn btn-line" : "btn btn-main"} href="/app/leads">See new leads</Link>}
           {review > 0 && <Link className={late.length || newLeads ? "btn btn-line" : "btn btn-main"} href="/app/approvals">Review posts</Link>}
+          {!strategy && <Link className="btn btn-line" href="/app/strategy">Build Brand Strategy</Link>}
+          {!gtm && <Link className="btn btn-line" href="/app/gtm">Design 90-day GTM</Link>}
         </div>
       </header>
+
+      {(strategy || gtm || vcmo) && (
+        <section className="grid gap-4 border-y border-ink/15 py-5 md:grid-cols-3">
+          <Link href="/app/strategy" className="group block">
+            <p className="quiet text-xs uppercase tracking-wide">Brand Strategy</p>
+            <p className="mt-1 font-medium leading-snug group-hover:text-brand">
+              {strategy ? strategy.messaging.tagline : "Not built yet — synthesize positioning & ICPs →"}
+            </p>
+          </Link>
+          <Link href="/app/gtm" className="group block">
+            <p className="quiet text-xs uppercase tracking-wide">90-Day GTM</p>
+            <p className="mt-1 font-medium leading-snug group-hover:text-brand">
+              {gtm ? gtm.targetMetric : "Not built yet — design funnel & channel mix →"}
+            </p>
+          </Link>
+          <Link href="/app/insights" className="group block">
+            <p className="quiet text-xs uppercase tracking-wide">vCMO Pulse</p>
+            <p className="mt-1 font-medium leading-snug group-hover:text-brand">
+              {vcmo ? vcmo.headline : "Run weekly vCMO growth review →"}
+            </p>
+          </Link>
+        </section>
+      )}
 
       <Section title="Coming up" aside={<Link href="/app/calendar" className="underline underline-offset-4">Whole calendar</Link>}>
         {upcoming.length ? (
@@ -93,7 +121,7 @@ export default async function TodayPage() {
             </dl>
           </Section>
           {followUps.length > 0 && <Section title="Follow up today"><ul>{followUps.map((l) => <li key={l.id} className="border-t border-ink/10 py-2.5 first:border-t-0"><Link href="/app/leads" className="font-medium hover:text-brand">{l.name}</Link>{l.company && <span className="quiet">, {l.company}</span>}</li>)}</ul></Section>}
-          {fix && <Section title="Fix on your site"><p className="font-medium">{fix.title}</p><p className="quiet mt-1 leading-relaxed">{fix.detail} {fix.fix}</p><Link href="/app/seo" className="mt-3 inline-block underline underline-offset-4">All findings</Link></Section>}
+          {fix && <Section title="Fix on your site"><p className="font-medium">{fix.title}</p><p className="quiet mt-1 leading-relaxed">{fix.detail} {fix.fix}</p><Link href="/app/audits" className="mt-3 inline-block underline underline-offset-4">Run a full audit</Link></Section>}
         </div>
       </div>
     </div>
