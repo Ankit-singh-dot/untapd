@@ -22,15 +22,17 @@ import { runSeoAudit } from "@/lib/audit/seo";
 import { runSocialAudit } from "@/lib/audit/social";
 import { parseAnalyticsExport } from "@/lib/audit/social-live";
 import type { AnyReport, BrandReport, SocialReport } from "@/lib/audit/types";
+import { deployGtmInitiativeToWorkspace } from "@/lib/gtm-compiler";
 import { serviceReady, service } from "@/lib/mail/service";
 import { discoverInstagram, instagramHandle } from "@/lib/social/instagram-discovery";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
-import { writeBrandStrategy } from "@/lib/strategy-engine";
+import { writeBrandStrategy, writeGtmPlan, writeVcmoBrief } from "@/lib/strategy-engine";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
 import { getTimeZone, zoned, POST_TIME, addDays, dayKey } from "@/lib/time";
 import {
   ARCHETYPES,
   BRAND_STAGES,
+  GTM_MOTIONS,
   LAYOUTS,
   PLATFORMS,
   SALES_MOTIONS,
@@ -38,10 +40,12 @@ import {
   type BrandProfile,
   type BrandStrategy,
   type Brief,
+  type GtmPlan,
   type Plan,
   type PostDetail,
   type PostStats,
   type ScanSummary,
+  type VcmoBrief,
 } from "@/lib/types";
 
 export type Result = { ok: true; message?: string } | { ok: false; error: string };
@@ -1009,7 +1013,7 @@ export async function starterForm() {
   });
 }
 
-// ---- Brand Brain & Branches ----
+// ---- Brand Brain, Branches, Brand Strategy, GTM & vCMO ----
 
 export async function saveBrandProfile(input: BrandProfile) {
   return run(async (workspaceId) => {
@@ -1203,5 +1207,154 @@ export async function saveBrandStrategy(input: BrandStrategy) {
       data: { brandStrategy: toJson({ ...s, updatedAt: new Date().toISOString() }) },
     });
     return "Brand Strategy saved";
+  });
+}
+
+export async function generateGtmPlan(form: FormData) {
+  return run(async (workspaceId) => {
+    const d = z.object({
+      motion: z.enum(GTM_MOTIONS).catch("INBOUND_PIPELINE"),
+      objective: line(400),
+      budgetNote: optional(300),
+      horizonDays: z.coerce.number().int().min(30).max(180).catch(90),
+    }).parse(Object.fromEntries(form));
+    await ensureFreshSocialIntelligence(workspaceId);
+    const brain = await buildBrandBrain(workspaceId);
+    const gtm = await writeGtmPlan(brain, {
+      motion: d.motion,
+      objective: d.objective,
+      budgetNote: d.budgetNote ?? undefined,
+      horizonDays: d.horizonDays,
+    });
+    await withDbRetry(() =>
+      prisma.workspace.update({
+        where: { id: workspaceId },
+        data: { gtmPlan: toJson(gtm) },
+      }),
+    );
+    return "Tailored GTM plan built";
+  });
+}
+
+export async function deployGtmInitiative(initiativeId: string) {
+  return run(async (workspaceId) => {
+    const brain = await buildBrandBrain(workspaceId);
+    if (!brain.gtm) throw new Error("Generate a GTM plan first.");
+    const gtm: GtmPlan = structuredClone(brain.gtm);
+    let target: GtmPlan["phases"][number]["initiatives"][number] | null = null;
+    for (const p of gtm.phases) {
+      const found = p.initiatives.find((x) => x.id === initiativeId);
+      if (found) {
+        target = found;
+        break;
+      }
+    }
+    if (!target) throw new Error("That initiative is no longer in your GTM plan.");
+    const msg = await deployGtmInitiativeToWorkspace(brain, target, await getTimeZone());
+    target.deployedAt = new Date().toISOString();
+    await withDbRetry(() => prisma.workspace.update({ where: { id: workspaceId }, data: { gtmPlan: toJson(gtm) } }));
+    return msg;
+  });
+}
+
+export async function deployGtmPhase(phaseNumber: number) {
+  return run(async (workspaceId) => {
+    const brain = await buildBrandBrain(workspaceId);
+    if (!brain.gtm) throw new Error("Generate a GTM plan first.");
+    const gtm: GtmPlan = structuredClone(brain.gtm);
+    const phase = gtm.phases.find((p) => p.phase === phaseNumber);
+    if (!phase) throw new Error("Phase not found.");
+    const tz = await getTimeZone();
+    let deployed = 0;
+    for (const init of phase.initiatives) {
+      if (init.deployedAt) continue;
+      await deployGtmInitiativeToWorkspace(brain, init, tz);
+      init.deployedAt = new Date().toISOString();
+      deployed++;
+    }
+    if (!deployed) return `Phase ${phaseNumber} is already deployed.`;
+    await withDbRetry(() => prisma.workspace.update({ where: { id: workspaceId }, data: { gtmPlan: toJson(gtm) } }));
+    return `Deployed ${deployed} initiatives from Phase ${phaseNumber} into your workspace`;
+  });
+}
+
+export async function deployHeroCampaign(heroId: string) {
+  return run(async (workspaceId) => {
+    const brain = await buildBrandBrain(workspaceId);
+    if (!brain.gtm?.heroCampaigns?.length) throw new Error("Generate a GTM plan first.");
+    const gtm: GtmPlan = structuredClone(brain.gtm);
+    const hero = gtm.heroCampaigns?.find((h) => h.id === heroId);
+    if (!hero) throw new Error("That hero campaign is no longer in your GTM plan.");
+    const msg = await deployGtmInitiativeToWorkspace(
+      brain,
+      {
+        id: hero.id,
+        title: `${hero.name} — ${hero.hookLine}`.slice(0, 120),
+        area: "content",
+        why: `${hero.concept} (${hero.timing})`,
+        deliverableType: "campaign",
+        minutes: 90,
+      },
+      await getTimeZone(),
+    );
+    hero.deployedAt = new Date().toISOString();
+    await withDbRetry(() => prisma.workspace.update({ where: { id: workspaceId }, data: { gtmPlan: toJson(gtm) } }));
+    return msg;
+  });
+}
+
+export async function createCounterCampaign(competitorId: string) {
+  return run(async (workspaceId) => {
+    const comp = await prisma.competitor.findFirst({ where: { id: id.parse(competitorId), workspaceId } });
+    if (!comp) throw new Error("Competitor not found.");
+    const brain = await buildBrandBrain(workspaceId);
+    const read = comp.read as { says?: string; gaps?: string[]; answer?: string } | null;
+    const msg = await deployGtmInitiativeToWorkspace(
+      brain,
+      {
+        id: `comp-${comp.id}`,
+        title: `Counter ${comp.name}: ${read?.gaps?.[0] || "Differentiation Sprint"}`.slice(0, 120),
+        area: "ads",
+        why: read?.answer || `Highlight our advantage where ${comp.name} stays silent.`,
+        deliverableType: "campaign",
+        minutes: 60,
+      },
+      await getTimeZone(),
+    );
+    return msg;
+  });
+}
+
+export async function refreshVcmoBrief() {
+  return run(async (workspaceId) => {
+    const brain = await buildBrandBrain(workspaceId);
+    const brief = await writeVcmoBrief(brain);
+    await withDbRetry(() => prisma.workspace.update({ where: { id: workspaceId }, data: { vcmoBrief: toJson(brief) } }));
+    return "Weekly vCMO review updated";
+  });
+}
+
+export async function applyVcmoAdjustment(adjustmentId: string) {
+  return run(async (workspaceId) => {
+    const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { vcmoBrief: true } });
+    const current = w.vcmoBrief as unknown as VcmoBrief | null;
+    if (!current) throw new Error("Run a vCMO review first.");
+    const adj = current.adjustments.find((a) => a.id === adjustmentId);
+    if (!adj) throw new Error("Adjustment not found.");
+    const brain = await buildBrandBrain(workspaceId);
+    const msg = await deployGtmInitiativeToWorkspace(
+      brain,
+      {
+        id: adj.id,
+        title: adj.title,
+        area: adj.area,
+        why: adj.rationale,
+        deliverableType: adj.actionKind === "campaign" ? "campaign" : adj.actionKind === "post" ? "content_sprint" : "task",
+      },
+      await getTimeZone(),
+    );
+    adj.appliedAt = new Date().toISOString();
+    await withDbRetry(() => prisma.workspace.update({ where: { id: workspaceId }, data: { vcmoBrief: toJson(current) } }));
+    return msg;
   });
 }

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ActButton, ActForm } from "@/components/app/act";
 import { Empty, PageHead, Section } from "@/components/app/kit";
-import { addCompetitor, generateBrandStrategy, removeCompetitor } from "@/lib/actions";
+import { addCompetitor, createCounterCampaign, generateBrandStrategy, removeCompetitor } from "@/lib/actions";
 import { getWorkspace } from "@/lib/auth";
 import { buildBrandBrain } from "@/lib/brand-brain";
 import { prisma } from "@/lib/prisma";
@@ -78,6 +78,7 @@ export default async function CompetitorsPage() {
               </h2>
               <div className="flex flex-wrap items-center gap-3 text-[0.9375rem]">
                 {c.checkedAt && <span className="quiet">Read {showDay(c.checkedAt, tz)}</span>}
+                <ActButton className="btn btn-line" run={createCounterCampaign.bind(null, c.id)} busy="Building campaign…">Launch counter-campaign</ActButton>
                 <ActButton className="btn btn-text text-[0.9375rem]" confirm={`Remove ${c.name}?`} run={removeCompetitor.bind(null, c.id)}>Remove</ActButton>
               </div>
             </div>

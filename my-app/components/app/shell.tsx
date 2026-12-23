@@ -9,11 +9,11 @@ import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const NAV: { group: string; items: { href: string; label: string; also?: string }[] }[] = [
-  { group: "", items: [{ href: "/app", label: "Today" }, { href: "/app/plan", label: "Plan" }] },
+  { group: "", items: [{ href: "/app", label: "Today" }, { href: "/app/strategy", label: "Brand strategy" }, { href: "/app/gtm", label: "GTM plan" }, { href: "/app/plan", label: "4-week tasks" }] },
+  { group: "Diagnose", items: [{ href: "/app/audits", label: "Audits", also: "/app/seo" }, { href: "/app/competitors", label: "Competitors" }, { href: "/app/insights", label: "Results" }, { href: "/app/posted", label: "Posted" }] },
   { group: "Make", items: [{ href: "/app/calendar", label: "Calendar", also: "/app/posts" }, { href: "/app/approvals", label: "Review" }, { href: "/app/campaigns", label: "Campaigns and ads" }] },
   { group: "Sell", items: [{ href: "/app/leads", label: "Leads" }, { href: "/app/mail", label: "Email" }, { href: "/app/links", label: "Links" }] },
-  { group: "Learn", items: [{ href: "/app/posted", label: "Posted" }, { href: "/app/insights", label: "Results" }, { href: "/app/audits", label: "Audits", also: "/app/seo" }, { href: "/app/competitors", label: "Competitors" }] },
-  { group: "Set up", items: [{ href: "/app/brand-kit", label: "Brand" }, { href: "/app/content-preferences", label: "Writing rules" }, { href: "/app/integrations", label: "Accounts" }] },
+  { group: "Set up", items: [{ href: "/app/brand-kit", label: "Brand & branches" }, { href: "/app/content-preferences", label: "Writing rules" }, { href: "/app/integrations", label: "Accounts" }] },
 ];
 
 export function Shell({ name, hasLogo, counts, children }: { name: string; hasLogo: boolean; counts: Record<string, number>; children: ReactNode }) {
