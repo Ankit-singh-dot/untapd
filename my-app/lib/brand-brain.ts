@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { askJson, HOUSE_RULES, tidy } from "@/lib/ai";
 import { prisma, withDbRetry } from "@/lib/prisma";
-import type { BrandReport, BranchReport, SeoReport, SocialReport } from "@/lib/audit/types";
+import type { AnyReport, BrandReport, BranchReport, SeoReport, SocialReport } from "@/lib/audit/types";
 import {
   ARCHETYPES,
   ARCHETYPE_LABEL,
@@ -253,7 +253,7 @@ export async function buildBrandBrain(workspaceId: string): Promise<BrandBrain> 
 
   const latestReports: BrandBrain["latestReports"] = {};
   for (const r of reports) {
-    const data = r.data as unknown as SeoReport | BrandReport | SocialReport | BranchReport;
+    const data = r.data as unknown as AnyReport;
     if (r.kind === "seo" && !latestReports.seo) latestReports.seo = { id: r.id, score: r.score, summary: data.summary, data: data as SeoReport };
     if (r.kind === "brand" && !latestReports.brand) latestReports.brand = { id: r.id, score: r.score, summary: data.summary, data: data as BrandReport };
     if (r.kind === "social" && !latestReports.social) latestReports.social = { id: r.id, score: r.score, summary: data.summary, data: data as SocialReport };

@@ -306,7 +306,7 @@ export interface BranchReport {
   contactedAt?: string;
 }
 
-export type AnyReport = SeoReport | BrandReport;
+export type AnyReport = SeoReport | BrandReport | SocialReport | BranchReport;
 
 export const IMPACT_ORDER: Record<Impact, number> = { high: 0, medium: 1, low: 2 };
 export const STATUS_ORDER: Record<CheckStatus, number> = { fail: 0, warn: 1, info: 2, pass: 3 };

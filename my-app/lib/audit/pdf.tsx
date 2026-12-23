@@ -2,7 +2,7 @@
 import "server-only";
 import path from "node:path";
 import { Document, Font, Image, Link, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { STATUS_ORDER, scoreWord, type AnyReport, type BrandReport, type Section, type SeoReport } from "./types";
+import { STATUS_ORDER, scoreWord, type AnyReport, type BrandReport, type BranchReport, type Section, type SeoReport, type SocialReport } from "./types";
 
 // The house typeface, the same files the creatives use.
 let registered = false;
@@ -33,9 +33,16 @@ const s = StyleSheet.create({
   row: { flexDirection: "row" },
 });
 
+const KIND_LABEL: Record<AnyReport["kind"], string> = {
+  seo: "SEO audit",
+  brand: "Brand audit",
+  social: "Social audit",
+  branch: "Branch & local audit",
+};
+
 const Foot = ({ r }: { r: AnyReport }) => (
   <View style={s.foot} fixed>
-    <Text>{r.kind === "seo" ? "SEO audit" : "Brand audit"} · {r.host} · {new Date(r.checkedAt).toISOString().slice(0, 10)}</Text>
+    <Text>{KIND_LABEL[r.kind]} · {r.host} · {new Date(r.checkedAt).toISOString().slice(0, 10)}</Text>
     <Text render={({ pageNumber, totalPages }) => `Untapd · ${pageNumber} / ${totalPages}`} />
   </View>
 );
@@ -47,12 +54,17 @@ const Bar = ({ value }: { value: number }) => (
 const scored = (x: Section) => x.checks.some((c) => c.status !== "info");
 
 function Cover({ r }: { r: AnyReport }) {
-  const title = r.kind === "seo" ? r.host : (r as BrandReport).identity.name;
+  const title = r.kind === "seo" ? r.host : r.kind === "brand" ? r.identity.name : r.brandName;
+  const sub = r.kind === "brand"
+    ? `${r.url}${r.instagram ? `  ·  @${r.instagram}` : ""}`
+    : r.kind === "seo"
+      ? r.url
+      : r.host;
   return (
     <View>
-      <Text style={s.eyebrow}>{r.kind === "seo" ? "SEO audit" : "Brand audit"}</Text>
+      <Text style={s.eyebrow}>{KIND_LABEL[r.kind]}</Text>
       <Text style={s.h1}>{title}</Text>
-      <Text style={[s.quiet, { marginTop: 4 }]}>{r.url}{r.kind === "brand" && r.instagram ? `  ·  @${r.instagram}` : ""}  ·  {new Date(r.checkedAt).toDateString()}</Text>
+      <Text style={[s.quiet, { marginTop: 4 }]}>{sub}  ·  {new Date(r.checkedAt).toDateString()}</Text>
       <View style={[s.row, { marginTop: 22, alignItems: "flex-end" }]}>
         <Text style={{ fontSize: 56, fontWeight: 600, letterSpacing: -2, lineHeight: 1.1 }}>{r.score}</Text>
         <Text style={[s.quiet, { fontSize: 13, marginLeft: 6, marginBottom: 6 }]}>/100  ·  {scoreWord(r.score)}</Text>
@@ -277,13 +289,119 @@ function BrandPages({ r }: { r: BrandReport }) {
   );
 }
 
+function SocialPages({ r }: { r: SocialReport }) {
+  return (
+    <View break>
+      <Text style={s.h2}>Social channels</Text>
+      {r.channelScorecard && r.channelScorecard.length > 0 && (
+        <View style={{ marginBottom: 10 }}>
+          {r.channelScorecard.map((c) => (
+            <View key={c.channel} style={[s.row, { borderTopWidth: 1, borderTopColor: LINE, paddingVertical: 4 }]} wrap={false}>
+              <Text style={{ width: 78, fontWeight: 600 }}>{c.channel}</Text>
+              <Text style={{ width: 38 }}>{c.scoreOutOf10}/10</Text>
+              <View style={{ flex: 1 }}>
+                <Text>{c.whatWorks}</Text>
+                <Text style={s.quiet}>Leak: {c.biggestLeak}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+      {r.paidAdsSummary && (
+        <View style={s.rule} wrap={false}>
+          <Text style={s.h2}>Meta Paid Ads (30d)</Text>
+          <Text>{r.paidAdsSummary.verdict}</Text>
+        </View>
+      )}
+      {r.postAutopsy && (
+        <View style={s.rule} wrap={false}>
+          <Text style={s.h2}>Post Autopsy ({r.postAutopsy.totalAnalyzed} posts)</Text>
+          <Text><Text style={s.quiet}>Mix  </Text>{r.postAutopsy.mixSummary}</Text>
+          <Text style={{ marginTop: 3 }}><Text style={{ fontWeight: 600 }}>Best posts: </Text>{r.postAutopsy.bestPostLesson}</Text>
+          <Text style={{ marginTop: 2 }}><Text style={{ fontWeight: 600 }}>Weak posts: </Text>{r.postAutopsy.worstPostLesson}</Text>
+          {r.postAutopsy.visualGridVerdict ? <Text style={[s.quiet, { marginTop: 2 }]}>Grid: {r.postAutopsy.visualGridVerdict}</Text> : null}
+        </View>
+      )}
+      {r.platforms.map((p) => (
+        <View key={`${p.platform}-${p.handle}`} style={[s.row, { borderTopWidth: 1, borderTopColor: LINE, paddingVertical: 5 }]} wrap={false}>
+          <Text style={{ width: 90, fontWeight: 600 }}>{p.platform}</Text>
+          <Text style={{ width: 120 }}>{p.handle}</Text>
+          <Text style={[s.quiet, { flex: 1 }]}>
+            {[p.followers ? `${p.followers.toLocaleString("en-IN")} followers` : "", p.postsPerWeek !== undefined ? `${p.postsPerWeek}/wk` : "", p.engagementRate !== undefined ? `${p.engagementRate}% eng` : "", p.bio?.slice(0, 90) ?? ""].filter(Boolean).join(" · ") || "Linked"}
+          </Text>
+        </View>
+      ))}
+      <View style={s.rule} wrap={false}>
+        <Text style={s.h2}>Content DNA &amp; Funnel</Text>
+        <Text><Text style={s.quiet}>Hooks  </Text>{r.contentDna.hookVerdict}</Text>
+        <Text><Text style={s.quiet}>Formats  </Text>{r.contentDna.formatVerdict}</Text>
+        <Text><Text style={s.quiet}>Funnel  </Text>{r.contentDna.funnelVerdict}</Text>
+        {r.contentDna.missingPillars.length > 0 && <Text style={{ marginTop: 6 }}><Text style={{ fontWeight: 600 }}>Missing pillars: </Text>{r.contentDna.missingPillars.join(", ")}</Text>}
+      </View>
+      {r.bioRewrites.length > 0 && (
+        <View style={s.rule}>
+          <Text style={s.h2}>Bio rewrites</Text>
+          {r.bioRewrites.map((b, i) => (
+            <View key={i} style={{ marginBottom: 8 }} wrap={false}>
+              <Text style={{ fontWeight: 600 }}>{b.platform}</Text>
+              <Text>{b.rewritten}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {r.sprint14Days.length > 0 && (
+        <View style={s.rule}>
+          <Text style={s.h2}>14-day social sprint</Text>
+          {r.sprint14Days.map((x, i) => (
+            <View key={i} style={[s.row, { borderTopWidth: 1, borderTopColor: LINE, paddingVertical: 4 }]} wrap={false}>
+              <Text style={[s.quiet, { width: 52 }]}>{x.day}</Text>
+              <Text style={{ width: 80, fontWeight: 600 }}>{x.platform}</Text>
+              <Text style={{ flex: 1 }}>{x.hook}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function BranchPages({ r }: { r: BranchReport }) {
+  return (
+    <View break>
+      <Text style={s.h2}>Branch scorecard</Text>
+      {r.branches.map((b, i) => (
+        <View key={i} style={[s.row, { borderTopWidth: 1, borderTopColor: LINE, paddingVertical: 6 }]} wrap={false}>
+          <Text style={{ width: 130, fontWeight: 600 }}>{b.name} ({b.city})</Text>
+          <Text style={{ width: 46 }}>{b.score}/100</Text>
+          <Text style={[s.quiet, { width: 70 }]}>{b.rating ? `${b.rating}★ (${b.reviewCount ?? 0})` : "No rating"}</Text>
+          <View style={{ flex: 1 }}>
+            <Text>{b.topIssue}</Text>
+            <Text style={s.quiet}>{b.quickFix}</Text>
+          </View>
+        </View>
+      ))}
+      {r.localPlaybook.length > 0 && (
+        <View style={s.rule}>
+          <Text style={s.h2}>Local rollout playbook</Text>
+          {r.localPlaybook.map((p, i) => (
+            <View key={i} style={{ marginBottom: 6 }} wrap={false}>
+              <Text style={{ fontWeight: 600 }}>{p.title}</Text>
+              <Text style={s.quiet}>{p.action}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function ReportPdf({ r }: { r: AnyReport }) {
   return (
-    <Document title={`${r.kind === "seo" ? "SEO" : "Brand"} audit: ${r.host}`} author="Untapd" creator="Untapd">
+    <Document title={`${KIND_LABEL[r.kind]}: ${r.host}`} author="Untapd" creator="Untapd">
       <Page size="A4" style={s.page}>
         <Cover r={r} />
         <Fixes r={r} />
-        {r.kind === "seo" ? <SeoPages r={r} /> : <BrandPages r={r} />}
+        {r.kind === "seo" ? <SeoPages r={r} /> : r.kind === "brand" ? <BrandPages r={r} /> : r.kind === "social" ? <SocialPages r={r} /> : <BranchPages r={r} />}
         <Checks r={r} />
         <View style={[s.rule, { marginTop: 28 }]} wrap={false}>
           <Text style={s.h2}>Let&apos;s rework your brand</Text>

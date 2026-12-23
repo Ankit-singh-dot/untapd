@@ -15,14 +15,18 @@ import { instagramUnified, refreshInstagramToken } from "@/lib/social/instagram"
 import { facebookPostStats, IG_CAPTION_MAX, IG_CAROUSEL_MAX, IG_HASHTAG_MAX, igBase, instagramPostStats, postToFacebookPage, postToInstagram } from "@/lib/social/meta-publish";
 import { publicImageUrl, publicImagesReachable } from "@/lib/social/public-image";
 import { toJson } from "@/lib/json";
+import { buildBrandBrain } from "@/lib/brand-brain";
 import { runBrandAudit } from "@/lib/audit/brand";
+import { runBranchAudit } from "@/lib/audit/branch";
 import { runSeoAudit } from "@/lib/audit/seo";
-import type { AnyReport, BrandReport } from "@/lib/audit/types";
+import { runSocialAudit } from "@/lib/audit/social";
+import { parseAnalyticsExport } from "@/lib/audit/social-live";
+import type { AnyReport, BrandReport, SocialReport } from "@/lib/audit/types";
 import { serviceReady, service } from "@/lib/mail/service";
 import { discoverInstagram, instagramHandle } from "@/lib/social/instagram-discovery";
 import { auditSite, normaliseUrl, pickPages, prepareImage, readPage, type ParsedPage } from "@/lib/site";
 import { marketRules, readCompetitor, writeAds, writePost, type PostIdea } from "@/lib/strategist";
-import { getTimeZone, zoned, POST_TIME } from "@/lib/time";
+import { getTimeZone, zoned, POST_TIME, addDays, dayKey } from "@/lib/time";
 import {
   ARCHETYPES,
   BRAND_STAGES,
@@ -570,8 +574,8 @@ export async function startSeoAudit(form: FormData) {
 
 export async function startBrandAudit(form: FormData) {
   return startReport(async (workspaceId) => {
-    const w = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { websiteUrl: true, brandKit: { select: { businessName: true } } } });
-    const address = auditAddress(form.get("website"), w.websiteUrl);
+    const brain = await buildBrandBrain(workspaceId);
+    const address = auditAddress(form.get("website"), brain.websiteUrl);
     const rawHandle = String(form.get("instagram") ?? "").trim();
     const handle = rawHandle ? instagramHandle(rawHandle) : "";
     let instagram: { handle: string; base: string; ownId: string; token: string } | null = null;
@@ -583,10 +587,251 @@ export async function startBrandAudit(form: FormData) {
         if (account) instagram = { handle, base: account.base, ownId: account.accountId, token: account.token };
       }
     }
-    const own = !!w.websiteUrl && new URL(address).host.replace(/^www\./, "") === new URL(normaliseUrl(w.websiteUrl)).host.replace(/^www\./, "");
-    const report = await runBrandAudit(address, { businessName: own ? w.brandKit?.businessName : undefined, tz: await getTimeZone(), instagram, instagramNote });
-    const saved = await prisma.report.create({ data: { workspaceId, kind: "brand", target: [report.host, report.instagram && `@${report.instagram}`].filter(Boolean).join(" · "), score: report.score, data: toJson(report) }, select: { id: true } });
+    const own = !!brain.websiteUrl && new URL(address).host.replace(/^www\./, "") === new URL(normaliseUrl(brain.websiteUrl)).host.replace(/^www\./, "");
+    const report = await runBrandAudit(address, {
+      businessName: own ? brain.brandKit?.businessName : undefined,
+      tz: await getTimeZone(),
+      instagram,
+      instagramNote,
+      brainContext: own
+        ? {
+            archetype: brain.profile.archetype,
+            ticketSize: brain.profile.ticketSize,
+            salesMotion: brain.profile.salesMotion,
+            objection: brain.answers?.objection,
+            competitors: brain.competitors
+              .filter((c) => c.read)
+              .map((c) => ({ name: c.name, says: c.read!.says, gaps: c.read!.gaps })),
+          }
+        : undefined,
+    });
+    const saved = await withDbRetry(() =>
+      prisma.report.create({ data: { workspaceId, kind: "brand", target: [report.host, report.instagram && `@${report.instagram}`].filter(Boolean).join(" · "), score: report.score, data: toJson(report) }, select: { id: true } }),
+    );
     return saved.id;
+  });
+}
+
+export async function startSocialAudit(form: FormData) {
+  return startReport(async (workspaceId) => {
+    const brain = await buildBrandBrain(workspaceId);
+    const instagramRaw = String(form.get("instagram") ?? brain.profile.socialHandles.instagram ?? "").trim();
+    const linkedinRaw = String(form.get("linkedin") ?? brain.profile.socialHandles.linkedin ?? "").trim();
+    const youtubeRaw = String(form.get("youtube") ?? brain.profile.socialHandles.youtube ?? "").trim();
+    const twitterRaw = String(form.get("twitter") ?? brain.profile.socialHandles.twitter ?? "").trim();
+    const facebookRaw = String(form.get("facebook") ?? brain.profile.socialHandles.facebook ?? "").trim();
+    const snapshotNotes = String(form.get("snapshotNotes") ?? "").trim().slice(0, 3500) || undefined;
+
+    const shotFiles = [...form.getAll("screenshots"), ...form.getAll("screenshot")].filter(
+      (f): f is File => f instanceof File && f.size > 0,
+    ).slice(0, 6);
+    const screenshots: Buffer[] = [];
+    for (const file of shotFiles) {
+      const ready = await prepareImage(Buffer.from(await file.arrayBuffer()), false).catch(() => null);
+      if (ready) screenshots.push(ready.data);
+    }
+
+    const csvFile = form.get("analyticsFile");
+    const analyticsExport = csvFile instanceof File && csvFile.size > 0
+      ? await parseAnalyticsExport(csvFile).catch(() => null)
+      : null;
+
+    const connectedCount = await prisma.integration.count({
+      where: { workspaceId, isConnected: true, platform: { in: ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "YOUTUBE", "TWITTER"] } },
+    });
+
+    if (
+      !connectedCount &&
+      !instagramRaw &&
+      !linkedinRaw &&
+      !youtubeRaw &&
+      !twitterRaw &&
+      !facebookRaw &&
+      !snapshotNotes &&
+      !screenshots.length &&
+      !analyticsExport
+    ) {
+      throw new Error("Connect Instagram/Facebook/LinkedIn in Accounts, or add a handle, screenshot, or CSV export to audit.");
+    }
+
+    const host = brain.websiteUrl ? new URL(normaliseUrl(brain.websiteUrl)).host : brain.name;
+    const report = await runSocialAudit({
+      workspaceId,
+      brandName: brain.name,
+      host,
+      websiteUrl: brain.websiteUrl,
+      websiteOneLine: brain.brandKit?.elevatorPitch || brain.brief?.oneLine,
+      websiteSocialLinks: brain.scan?.socials ?? [],
+      profile: {
+        archetype: brain.profile.archetype,
+        ticketSize: brain.profile.ticketSize,
+        salesMotion: brain.profile.salesMotion,
+        geography: brain.profile.geography,
+        differentiator: brain.profile.differentiator,
+        elevatorPitch: brain.brandKit?.elevatorPitch || brain.brief?.oneLine,
+        audience: brain.brandKit?.targetAudience || brain.brief?.audience,
+      },
+      handles: {
+        instagram: instagramRaw || undefined,
+        linkedin: linkedinRaw || undefined,
+        youtube: youtubeRaw || undefined,
+        twitter: twitterRaw || undefined,
+        facebook: facebookRaw || undefined,
+      },
+      snapshotNotes,
+      screenshots,
+      analyticsExport,
+      competitors: brain.competitors.map((c) => ({ name: c.name, url: c.url, says: c.read?.says, gaps: c.read?.gaps })),
+      tz: await getTimeZone(),
+    });
+    const target = report.platforms.map((p) => p.handle).filter(Boolean).slice(0, 3).join(" · ") || host;
+    const saved = await withDbRetry(() =>
+      prisma.report.create({ data: { workspaceId, kind: "social", target, score: report.score, data: toJson(report) }, select: { id: true } }),
+    );
+    return saved.id;
+  });
+}
+
+export async function startBranchAudit(form: FormData) {
+  return startReport(async (workspaceId) => {
+    const brain = await buildBrandBrain(workspaceId);
+    const adHocName = String(form.get("name") ?? "").trim();
+    const adHocCity = String(form.get("city") ?? "").trim();
+    if (adHocName && adHocCity) {
+      const pageRaw = String(form.get("pageUrl") ?? "").trim();
+      const pageUrl = pageRaw ? normaliseUrl(pageRaw) : null;
+      const gbpRaw = String(form.get("gbpUrl") ?? "").trim();
+      const gbpUrl = gbpRaw ? normaliseUrl(gbpRaw) : null;
+      const ratingRaw = Number(form.get("rating") ?? "");
+      const countRaw = Number(form.get("reviewCount") ?? "");
+      await prisma.branch.create({
+        data: {
+          workspaceId,
+          name: adHocName.slice(0, 120),
+          city: adHocCity.slice(0, 80),
+          address: optional(250).parse(form.get("address")) ?? null,
+          phone: optional(40).parse(form.get("phone")) ?? null,
+          pageUrl,
+          gbpUrl,
+          rating: Number.isFinite(ratingRaw) && ratingRaw > 0 && ratingRaw <= 5 ? ratingRaw : null,
+          reviewCount: Number.isFinite(countRaw) && countRaw >= 0 ? Math.round(countRaw) : null,
+          reviewNotes: optional(1500).parse(form.get("reviewNotes")) ?? null,
+        },
+      });
+    }
+
+    const branches = await prisma.branch.findMany({ where: { workspaceId }, orderBy: { createdAt: "asc" } });
+    if (!branches.length) {
+      throw new Error("Add at least one branch or location (name and city) to run a Branch Audit.");
+    }
+    const host = brain.websiteUrl ? new URL(normaliseUrl(brain.websiteUrl)).host : brain.name;
+    const report = await runBranchAudit({
+      brandName: brain.name,
+      host,
+      websiteUrl: brain.websiteUrl,
+      branches,
+    });
+    await withDbRetry(async () => {
+      for (const item of report.branches) {
+        if (!item.id) continue;
+        await prisma.branch.update({
+          where: { id: item.id },
+          data: { score: item.score, lastAudit: toJson(item), auditedAt: new Date() },
+        });
+      }
+    });
+    const target = branches.length === 1 ? `${branches[0].name} (${branches[0].city})` : `${branches.length} branches · ${host}`;
+    const saved = await withDbRetry(() =>
+      prisma.report.create({ data: { workspaceId, kind: "branch", target, score: report.score, data: toJson(report) }, select: { id: true } }),
+    );
+    return saved.id;
+  });
+}
+
+export async function applyReportFixesToTasks(reportId: string) {
+  return run(async (workspaceId) => {
+    const report = await prisma.report.findFirst({ where: { id: id.parse(reportId), workspaceId } });
+    if (!report) throw new Error("Report not found.");
+    const data = report.data as unknown as AnyReport;
+    const areaFor = report.kind === "seo" ? "site" : report.kind === "branch" ? "branch" : report.kind === "social" ? "content" : "brand";
+    const open = new Set((await prisma.task.findMany({ where: { workspaceId, doneAt: null }, select: { title: true } })).map((t) => t.title));
+    const toAdd = data.topFixes.filter((f) => !open.has(f.title)).slice(0, 5);
+    if (!toAdd.length) return "Top fixes are already in your tasks.";
+    await prisma.task.createMany({
+      data: toAdd.map((f) => ({
+        workspaceId,
+        title: f.title.slice(0, 200),
+        why: `${f.why} ${f.how}`.slice(0, 800),
+        area: areaFor,
+        week: 1,
+        minutes: 30,
+      })),
+    });
+    return `${toAdd.length} fixes added to Week 1 tasks`;
+  });
+}
+
+export async function applySocialSprintToCalendar(reportId: string) {
+  return run(async (workspaceId) => {
+    const report = await prisma.report.findFirst({ where: { id: id.parse(reportId), workspaceId, kind: "social" } });
+    if (!report) throw new Error("Social report not found.");
+    const data = report.data as unknown as SocialReport;
+    if (!data.sprint14Days?.length) throw new Error("This report has no sprint items.");
+    const brain = await buildBrandBrain(workspaceId);
+    const brief = brain.brief ?? {
+      name: brain.name,
+      oneLine: brain.brandKit?.elevatorPitch || brain.name,
+      sells: [],
+      audience: brain.brandKit?.targetAudience || "Ideal customers",
+      voice: { words: ["direct", "clear", "credible"], sample: "" },
+      proof: [],
+      gaps: [],
+      questions: [],
+    };
+    const tz = await getTimeZone();
+    const start = addDays(dayKey(new Date(), tz), 1);
+    const market = marketRules(brain.preferences);
+    const avoid = brain.preferences?.avoidWords ?? [];
+    const pictures = await prisma.mediaAsset.findMany({ where: { brandKit: { workspaceId }, archived: false, data: { not: null } }, select: { id: true, description: true, name: true }, take: 6 });
+
+    let created = 0;
+    for (let i = 0; i < Math.min(6, data.sprint14Days.length); i++) {
+      const s = data.sprint14Days[i];
+      const rawPlat = s.platform.toUpperCase();
+      const platform = rawPlat.includes("LINKEDIN") ? "LINKEDIN" : rawPlat.includes("TWITTER") || rawPlat === "X" ? "TWITTER" : rawPlat.includes("FACEBOOK") ? "FACEBOOK" : "INSTAGRAM";
+      const format = /CAROUSEL/i.test(s.format) ? "CAROUSEL" : "STILL_IMAGE";
+      const pic = pictures[i % Math.max(1, pictures.length)];
+      const idea: PostIdea = {
+        platform,
+        format,
+        angle: s.hook,
+        pillar: s.pillar,
+        proof: (i % Math.max(1, brief.proof.length)) + 1,
+        picture: pic ? 1 : 0,
+        layout: pic ? "band" : "type",
+        fromAnswer: "",
+        day: i * 2,
+        opening: i,
+      };
+      const copy = await writePost({ brief, answers: brain.answers, idea, bigIdea: brain.strategy?.positioning.statement || brief.oneLine, shows: pic?.description || pic?.name, avoid, market, siteText: brain.scan?.text ?? "" });
+      await prisma.post.create({
+        data: {
+          workspaceId,
+          platform: idea.platform,
+          format: idea.format,
+          headline: copy.headline,
+          overlay: copy.overlay,
+          bodyText: copy.body,
+          layout: idea.layout,
+          assetId: pic?.id ?? null,
+          detail: toJson(copy.detail),
+          status: "PENDING_REVIEW",
+          scheduledFor: zoned(addDays(start, i * 2), POST_TIME[idea.platform], tz),
+        },
+      });
+      created++;
+    }
+    return `${created} posts drafted in Calendar`;
   });
 }
 

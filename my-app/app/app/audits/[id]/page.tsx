@@ -1,17 +1,26 @@
 /* eslint-disable @next/next/no-img-element -- report pictures are small data URLs the image optimiser cannot take */
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ActButton } from "@/components/app/act";
+import { ActButton, Copy } from "@/components/app/act";
 import { PageHead, Section } from "@/components/app/kit";
-import { deleteReport } from "@/lib/actions";
+import { applyReportFixesToTasks, applySocialSprintToCalendar, deleteReport } from "@/lib/actions";
 import { getWorkspace } from "@/lib/auth";
-import { STATUS_ORDER, scoreWord, type AnyReport, type BrandReport, type Check, type SeoReport, type Section as AuditSection } from "@/lib/audit/types";
+import {
+  STATUS_ORDER,
+  scoreWord,
+  type AnyReport,
+  type BrandReport,
+  type BranchReport,
+  type Check,
+  type SeoReport,
+  type Section as AuditSection,
+  type SocialReport,
+} from "@/lib/audit/types";
 import { prisma } from "@/lib/prisma";
 import { getTimeZone, showDay } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { PostPicker, Rework } from "./parts";
 
-// Saving Instagram pictures fetches them at full size.
 export const maxDuration = 120;
 
 const TONE = { pass: "text-[#15803d]", warn: "text-[#b45309]", fail: "text-[#b91c1c]", info: "quiet" } as const;
@@ -19,6 +28,13 @@ const MARK = { pass: "✓", warn: "!", fail: "✕", info: "i" } as const;
 const WORD = { pass: "Passed", warn: "Improve", fail: "Fix", info: "Note" } as const;
 const BAR = (n: number) => (n >= 85 ? "bg-[#15803d]" : n >= 70 ? "bg-brand" : n >= 50 ? "bg-[#d97706]" : "bg-[#b91c1c]");
 const scored = (s: AuditSection) => s.checks.some((c) => c.status !== "info");
+
+function reportTitle(r: AnyReport) {
+  if (r.kind === "seo") return `SEO & AEO audit: ${r.host}`;
+  if (r.kind === "brand") return `Brand audit: ${r.identity.name}`;
+  if (r.kind === "social") return `Social audit: ${r.brandName}`;
+  return `Branch audit: ${r.brandName}`;
+}
 
 export default async function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -34,9 +50,12 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
       <div>
         <Link href="/app/audits" className="quiet text-[0.9375rem] hover:text-ink">← Audits</Link>
         <PageHead
-          title={r.kind === "seo" ? `SEO audit: ${r.host}` : `Brand audit: ${(r as BrandReport).identity.name}`}
+          title={reportTitle(r)}
           action={<>
             <a href={`/app/audits/${row.id}/pdf`} className="btn btn-main">Download PDF</a>
+            {r.topFixes.length > 0 && (
+              <ActButton run={applyReportFixesToTasks.bind(null, row.id)} busy="Adding tasks…">Add top fixes to tasks</ActButton>
+            )}
             <ActButton run={deleteReport.bind(null, row.id)} confirm="Delete this report?">Delete</ActButton>
           </>}
         >
@@ -76,7 +95,10 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
         </Section>
       )}
 
-      {r.kind === "seo" ? <SeoExtras r={r} /> : <BrandExtras r={r} reportId={row.id} />}
+      {r.kind === "seo" && <SeoExtras r={r} />}
+      {r.kind === "brand" && <BrandExtras r={r} reportId={row.id} />}
+      {r.kind === "social" && <SocialExtras r={r} reportId={row.id} />}
+      {r.kind === "branch" && <BranchExtras r={r} />}
 
       <Section title="Every check">
         <div className="space-y-3">
@@ -182,7 +204,7 @@ function SeoExtras({ r }: { r: SeoReport }) {
 }
 
 function BrandExtras({ r, reportId }: { r: BrandReport; reportId: string }) {
-  const { identity: id, reading, social: ig, strategy } = r;
+  const { identity: id, reading, social: ig, strategy, competitive } = r;
   const fonts = id.fonts.filter((f) => /^[\w\s]+$/.test(f));
   return (
     <>
@@ -215,6 +237,27 @@ function BrandExtras({ r, reportId }: { r: BrandReport; reportId: string }) {
         </div>
       </Section>
 
+      {competitive && (
+        <Section title="Trust & competitive differentiation" aside={`Differentiation ${competitive.differentiationScore}/10`}>
+          <p className="max-w-3xl text-lg leading-relaxed">{competitive.vsCompetitors}</p>
+          <div className="mt-8 grid gap-8 md:grid-cols-3">
+            <div className="border-t border-ink/15 pt-3">
+              <p className="font-medium">Trust signals present</p>
+              <ul className="mt-2 space-y-1.5 text-[0.9375rem]">{competitive.trustSignals.length ? competitive.trustSignals.map((t) => <li key={t}><span className="text-[#15803d]">✓ </span>{t}</li>) : <li className="quiet">None spotted</li>}</ul>
+            </div>
+            <div className="border-t border-ink/15 pt-3">
+              <p className="font-medium">Missing trust signals</p>
+              <ul className="mt-2 space-y-1.5 text-[0.9375rem]">{competitive.missingTrust.length ? competitive.missingTrust.map((t) => <li key={t}><span className="text-[#b45309]">! </span>{t}</li>) : <li className="quiet">Good coverage</li>}</ul>
+            </div>
+            <div className="border-t border-ink/15 pt-3">
+              <p className="font-medium">Unanswered buyer objections</p>
+              <ul className="mt-2 space-y-1.5 text-[0.9375rem]">{competitive.objectionGaps.length ? competitive.objectionGaps.map((t) => <li key={t}><span className="text-[#b91c1c]">✕ </span>{t}</li>) : <li className="quiet">Well covered</li>}</ul>
+            </div>
+          </div>
+          <p className="mt-6"><Link href="/app/strategy" className="underline underline-offset-4">Turn this into a full Brand Strategy</Link></p>
+        </Section>
+      )}
+
       {ig ? (
         <Section title={`Instagram @${ig.username}`} aside={<a href={`https://www.instagram.com/${ig.username}/`} target="_blank" rel="noreferrer" className="underline underline-offset-4">Open profile</a>}>
           <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
@@ -239,20 +282,296 @@ function BrandExtras({ r, reportId }: { r: BrandReport; reportId: string }) {
       )}
 
       {strategy && (
-        <Section title="Your strategy" aside="Written for this brand">
+        <Section title="Quick-start strategy" aside="Build full version in Brand Strategy">
           {strategy.positioning && <p className="max-w-3xl font-[family-name:var(--font-bricolage)] text-2xl leading-snug tracking-tight">{strategy.positioning}</p>}
           {strategy.pillars.length > 0 && (
             <div className="mt-10 grid gap-8 lg:grid-cols-3">
               {strategy.pillars.map((p) => <div key={p.name} className="border-t border-ink/15 pt-4"><p className="text-lg font-medium">{p.name}</p><p className="quiet mt-1 text-[0.9375rem] leading-relaxed">{p.why}</p><ul className="mt-3 space-y-1.5 text-[0.9375rem]">{p.ideas.map((x) => <li key={x}>→ {x}</li>)}</ul></div>)}
             </div>
           )}
-          {strategy.thirtyDays.length > 0 && (
-            <div className="mt-10"><p className="mb-3 font-medium">The next 30 days</p>
-              <ol className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">{strategy.thirtyDays.map((wk) => <li key={wk.week} className="border-t border-ink/15 pt-3"><p className="quiet text-sm">{wk.week}</p><p className="mt-1 font-medium leading-snug">{wk.focus}</p><ul className="quiet mt-2 space-y-1 text-[0.9375rem]">{wk.actions.map((a) => <li key={a}>{a}</li>)}</ul></li>)}</ol>
+          <div className="mt-8 flex flex-wrap gap-6">
+            <Link href="/app/strategy" className="underline underline-offset-4">Open full Brand Strategy studio</Link>
+            <Link href="/app/gtm" className="underline underline-offset-4">Build 90-day GTM plan</Link>
+          </div>
+        </Section>
+      )}
+    </>
+  );
+}
+
+function SocialExtras({ r, reportId }: { r: SocialReport; reportId: string }) {
+  return (
+    <>
+      {r.channelScorecard && r.channelScorecard.length > 0 && (
+        <Section title="Channel-by-channel scorecard">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[44rem] text-left text-[0.9375rem]">
+              <thead className="quiet">
+                <tr>
+                  <th className="pb-2 font-normal">Channel</th>
+                  <th className="pb-2 font-normal">Score</th>
+                  <th className="pb-2 font-normal">What works</th>
+                  <th className="pb-2 font-normal">Biggest leak</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.channelScorecard.map((c) => (
+                  <tr key={c.channel} className="border-t border-ink/10 align-top">
+                    <td className="py-3 pr-4 font-medium">{c.channel}</td>
+                    <td className="num py-3 pr-4 font-medium">{c.scoreOutOf10}/10</td>
+                    <td className="py-3 pr-4">{c.whatWorks}</td>
+                    <td className="py-3 text-[#b45309]">{c.biggestLeak}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      {r.paidAdsSummary && (
+        <Section title="Meta paid ads (Last 30 days)">
+          <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
+            <Stat label="Ad spend" value={`${r.paidAdsSummary.currency} ${r.paidAdsSummary.spend.toLocaleString("en-IN")}`} note={`${r.paidAdsSummary.activeCampaigns} active campaigns`} />
+            <Stat label="Clicks" value={r.paidAdsSummary.clicks.toLocaleString("en-IN")} note={`${r.paidAdsSummary.impressions.toLocaleString("en-IN")} impressions`} />
+            <Stat label="CTR" value={`${r.paidAdsSummary.ctr}%`} />
+            <Stat label="CPC" value={`${r.paidAdsSummary.currency} ${r.paidAdsSummary.cpc}`} />
+          </div>
+          <p className="quiet mt-4 leading-relaxed">{r.paidAdsSummary.verdict}</p>
+        </Section>
+      )}
+
+      {r.postAutopsy && (
+        <Section title="Real post autopsy & visual grid" aside={`${r.postAutopsy.totalAnalyzed} posts analyzed`}>
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="sheet p-5">
+              <p className="quiet text-xs uppercase tracking-wide">Content mix vs 70 / 20 / 10</p>
+              <p className="mt-2 leading-relaxed">{r.postAutopsy.mixSummary}</p>
+              {r.postAutopsy.visualGridVerdict && (
+                <>
+                  <p className="quiet mt-4 text-xs uppercase tracking-wide">Visual grid &amp; templates</p>
+                  <p className="mt-1 text-[0.9375rem] leading-relaxed">{r.postAutopsy.visualGridVerdict}</p>
+                </>
+              )}
             </div>
-          )}
-          {strategy.quickWins.length > 0 && <div className="mt-10"><p className="mb-2 font-medium">Quick wins this week</p><ul className="space-y-1.5">{strategy.quickWins.map((q) => <li key={q}><span className="text-brand" aria-hidden>✓ </span>{q}</li>)}</ul></div>}
-          <p className="mt-8"><Link href="/app/plan" className="underline underline-offset-4">Turn this into posts in your plan</Link></p>
+            <div className="space-y-4">
+              <div className="sheet p-5">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#15803d]">Why top posts won</p>
+                <p className="mt-1.5 text-[0.9375rem] leading-relaxed">{r.postAutopsy.bestPostLesson}</p>
+              </div>
+              <div className="sheet p-5">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#b91c1c]">Why weak posts flopped</p>
+                <p className="mt-1.5 text-[0.9375rem] leading-relaxed">{r.postAutopsy.worstPostLesson}</p>
+              </div>
+            </div>
+          </div>
+        </Section>
+      )}
+
+      <Section title="Channels audited" aside={`${r.platforms.length} channels`}>
+        <div className="grid gap-6 md:grid-cols-2">
+          {r.platforms.map((p) => (
+            <div key={`${p.platform}-${p.handle}`} className="sheet p-5">
+              <div className="flex items-baseline justify-between gap-4">
+                <p className="font-display text-xl font-medium">{p.platform}</p>
+                <span className="quiet text-sm">{p.handle}</span>
+              </div>
+              <div className="num mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                {p.followers !== undefined && <span>{p.followers.toLocaleString("en-IN")} followers</span>}
+                {p.postsPerWeek !== undefined && <span>{p.postsPerWeek}/week</span>}
+                {p.engagementRate !== undefined && <span>{p.engagementRate}% engagement</span>}
+              </div>
+              {p.bio && <p className="quiet mt-3 text-[0.9375rem] leading-relaxed">{p.bio}</p>}
+              {p.notes && <p className="quiet mt-2 text-xs">{p.notes}</p>}
+              {p.topPosts && p.topPosts.length > 0 && (
+                <div className="mt-4 border-t border-ink/10 pt-3">
+                  <p className="text-xs font-medium uppercase tracking-wide text-[#15803d]">Top posts</p>
+                  <ul className="mt-1.5 space-y-2 text-sm">
+                    {p.topPosts.slice(0, 3).map((tp, idx) => (
+                      <li key={idx} className="leading-snug">
+                        <span className="line-clamp-2">&ldquo;{tp.caption}&rdquo;</span>
+                        <span className="num quiet block text-xs">
+                          {tp.format} · {tp.likes} likes · {tp.comments} comments{tp.views ? ` · ${tp.views.toLocaleString("en-IN")} views` : ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {!p.topPosts?.length && p.recentHooks.length > 0 && (
+                <div className="mt-3 border-t border-ink/10 pt-3">
+                  <p className="text-xs font-medium uppercase tracking-wide quiet">Recent hooks</p>
+                  <ul className="mt-1 space-y-1 text-sm">{p.recentHooks.slice(0, 4).map((h, i) => <li key={i} className="truncate">“{h}”</li>)}</ul>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      {r.consistencyGaps && r.consistencyGaps.length > 0 && (
+        <Section title="Cross-channel consistency gaps">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-left text-[0.9375rem]">
+              <thead className="quiet"><tr><th className="pb-2 font-normal">Claim / Fact</th><th className="pb-2 font-normal">Discrepancy</th><th className="pb-2 font-normal">Fix</th></tr></thead>
+              <tbody>
+                {r.consistencyGaps.map((g, i) => (
+                  <tr key={i} className="border-t border-ink/10 align-top">
+                    <td className="py-2.5 pr-4 font-medium">{g.claimOrFact}</td>
+                    <td className="quiet py-2.5 pr-4">{g.discrepancy}</td>
+                    <td className="py-2.5">{g.fix}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+
+      <Section title="Content DNA & conversion funnel">
+        <div className="grid gap-8 md:grid-cols-3">
+          <div><p className="font-medium">Hook diagnosis</p><p className="quiet mt-1 leading-relaxed">{r.contentDna.hookVerdict}</p></div>
+          <div><p className="font-medium">Format mix</p><p className="quiet mt-1 leading-relaxed">{r.contentDna.formatVerdict}</p></div>
+          <div><p className="font-medium">Social-to-sale funnel</p><p className="quiet mt-1 leading-relaxed">{r.contentDna.funnelVerdict}</p></div>
+        </div>
+        {r.contentDna.missingPillars.length > 0 && (
+          <div className="mt-8 border-t border-ink/10 pt-5">
+            <p className="font-medium">Missing high-converting pillars to add</p>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {r.contentDna.missingPillars.map((p) => <li key={p} className="border border-brand/30 bg-brand/5 px-3 py-1 text-sm">{p}</li>)}
+            </ul>
+          </div>
+        )}
+        {r.contentDna.recommendedCadence.length > 0 && (
+          <div className="mt-8 overflow-x-auto">
+            <table className="w-full min-w-[38rem] text-left text-[0.9375rem]">
+              <thead className="quiet"><tr><th className="pb-2 font-normal">Platform</th><th className="pb-2 font-normal">Role</th><th className="pb-2 font-normal">Frequency</th><th className="pb-2 font-normal">Best formats</th></tr></thead>
+              <tbody>{r.contentDna.recommendedCadence.map((c) => <tr key={c.platform} className="border-t border-ink/10"><td className="py-2.5 pr-4 font-medium">{c.platform}</td><td className="py-2.5 pr-4">{c.role}</td><td className="py-2.5 pr-4">{c.frequency}</td><td className="quiet py-2.5">{c.bestFormats.join(", ")}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      {r.competitorBenchmark && r.competitorBenchmark.length > 0 && (
+        <Section title="Competitor social benchmark">
+          <div className="grid gap-6 md:grid-cols-2">
+            {r.competitorBenchmark.map((c) => (
+              <div key={c.competitor} className="border-t border-ink/15 pt-4">
+                <p className="text-lg font-medium">{c.competitor}</p>
+                <p className="quiet mt-1 text-[0.9375rem]"><span className="text-ink font-medium">What they do well:</span> {c.whatTheyDoBetter}</p>
+                <p className="mt-2 text-[0.9375rem] text-brand"><span className="font-medium">Gap you can own:</span> {c.gapYouCanOwn}</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {r.bioRewrites.length > 0 && (
+        <Section title="Ready-to-paste bio rewrites">
+          <div className="grid gap-6 md:grid-cols-2">
+            {r.bioRewrites.map((b, i) => (
+              <div key={i} className="sheet p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="font-medium">{b.platform}</p>
+                  <Copy text={b.rewritten} className="btn btn-line text-sm">Copy bio</Copy>
+                </div>
+                {b.current && <p className="quiet mt-2 text-xs">Before: {b.current}</p>}
+                <p className="mt-3 text-lg leading-snug">{b.rewritten}</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {r.sprint14Days.length > 0 && (
+        <Section
+          title="14-day social fix sprint"
+          aside={<ActButton className="btn btn-main" run={applySocialSprintToCalendar.bind(null, reportId)} busy="Writing posts…">Draft sprint in Calendar</ActButton>}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-left text-[0.9375rem]">
+              <thead className="quiet"><tr><th className="pb-2 font-normal">Day</th><th className="pb-2 font-normal">Platform</th><th className="pb-2 font-normal">Format</th><th className="pb-2 font-normal">Pillar</th><th className="pb-2 font-normal">Opening hook</th></tr></thead>
+              <tbody>
+                {r.sprint14Days.map((s, i) => (
+                  <tr key={i} className="border-t border-ink/10 align-top">
+                    <td className="num py-2.5 pr-4 font-medium">{s.day}</td>
+                    <td className="py-2.5 pr-4">{s.platform}</td>
+                    <td className="quiet py-2.5 pr-4">{s.format}</td>
+                    <td className="quiet py-2.5 pr-4">{s.pillar}</td>
+                    <td className="py-2.5">{s.hook}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+      )}
+    </>
+  );
+}
+
+function BranchExtras({ r }: { r: BranchReport }) {
+  return (
+    <>
+      <Section title="Branch scorecard" aside={`${r.branches.length} ${r.branches.length === 1 ? "location" : "locations"}`}>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[48rem] text-left text-[0.9375rem]">
+            <thead className="quiet">
+              <tr>
+                <th className="pb-2 font-normal">Branch</th>
+                <th className="pb-2 font-normal">Score</th>
+                <th className="pb-2 font-normal">NAP</th>
+                <th className="pb-2 font-normal">Schema / CTA</th>
+                <th className="pb-2 font-normal">Google rating</th>
+                <th className="pb-2 font-normal">Biggest issue &amp; fix</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.branches.map((b, i) => (
+                <tr key={i} className="border-t border-ink/10 align-top">
+                  <td className="py-3 pr-4"><p className="font-medium">{b.name}</p><p className="quiet text-sm">{b.city}</p></td>
+                  <td className="num py-3 pr-4 font-medium">{b.score}/100</td>
+                  <td className={cn("py-3 pr-4 capitalize", TONE[b.napMatch === "unknown" ? "info" : b.napMatch])}>{b.napMatch}</td>
+                  <td className="py-3 pr-4 text-sm">
+                    <span className={b.hasLocalSchema ? "text-[#15803d]" : "text-[#b45309]"}>{b.hasLocalSchema ? "✓ Schema" : "! No schema"}</span>
+                    {" · "}
+                    <span className={b.hasLocalCta ? "text-[#15803d]" : "text-[#b91c1c]"}>{b.hasLocalCta ? "✓ CTA" : "✕ No CTA"}</span>
+                  </td>
+                  <td className="num py-3 pr-4">{b.rating ? `${b.rating} ★ (${b.reviewCount ?? 0})` : "—"}</td>
+                  <td className="py-3">
+                    <p className="font-medium">{b.topIssue}</p>
+                    <p className="quiet text-sm">{b.quickFix}</p>
+                    {b.reviewThemes && (b.reviewThemes.praise.length > 0 || b.reviewThemes.complaints.length > 0) && (
+                      <p className="mt-1 text-xs">
+                        {b.reviewThemes.praise.length > 0 && <span className="text-[#15803d]">Praise: {b.reviewThemes.praise.join(", ")}. </span>}
+                        {b.reviewThemes.complaints.length > 0 && <span className="text-[#b91c1c]">Friction: {b.reviewThemes.complaints.join(", ")}.</span>}
+                      </p>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+
+      {r.consistencyNotes.length > 0 && (
+        <Section title="Cross-branch consistency">
+          <ul className="space-y-2">{r.consistencyNotes.map((n, i) => <li key={i} className="border-t border-ink/10 py-2.5 first:border-t-0">{n}</li>)}</ul>
+        </Section>
+      )}
+
+      {r.localPlaybook.length > 0 && (
+        <Section title="Local rollout playbook">
+          <div className="grid gap-6 md:grid-cols-3">
+            {r.localPlaybook.map((p, i) => (
+              <div key={i} className="sheet p-5">
+                <p className="quiet text-xs uppercase tracking-wide">{p.impact} impact</p>
+                <p className="mt-1 font-medium">{p.title}</p>
+                <p className="quiet mt-2 text-sm leading-relaxed">{p.action}</p>
+              </div>
+            ))}
+          </div>
         </Section>
       )}
     </>

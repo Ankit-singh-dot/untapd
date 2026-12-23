@@ -163,7 +163,19 @@ const strategySchema = z.record(z.string(), z.unknown()).transform((o): Strategy
 
 // ---- The audit ----
 
-export async function runBrandAudit(address: string, opts: { businessName?: string; tz: string; instagram?: { handle: string; base: string; ownId: string; token: string } | null; instagramNote?: string }): Promise<BrandReport> {
+export async function runBrandAudit(address: string, opts: {
+  businessName?: string;
+  tz: string;
+  instagram?: { handle: string; base: string; ownId: string; token: string } | null;
+  instagramNote?: string;
+  brainContext?: {
+    archetype?: string;
+    ticketSize?: string;
+    salesMotion?: string;
+    objection?: string;
+    competitors?: { name: string; says: string; gaps: string[] }[];
+  };
+}): Promise<BrandReport> {
   let home: ParsedPage;
   try {
     home = await readPage(address);
@@ -266,11 +278,70 @@ consistent is true only if the posts share a recognisable look (colours, type, p
     ]);
   }
 
-  const weights: Record<string, number> = { identity: 25, message: 30, social: social ? 30 : 0, consistency: social ? 15 : 10 };
-  const counted = sections.filter((s) => weights[s.id]);
-  const score = Math.round(counted.reduce((s, x) => s + x.score * weights[x.id], 0) / counted.reduce((s, x) => s + weights[x.id], 0));
+  const competitiveSchema = z.object({
+    differentiationScore: z.coerce.number().min(1).max(10).catch(5),
+    vsCompetitors: z.string().catch(""),
+    trustSignals: z.array(z.string()).catch([]),
+    missingTrust: z.array(z.string()).catch([]),
+    objectionGaps: z.array(z.string()).catch([]),
+  });
 
-  const { summary, fixes } = await summarise(`${name} (${host}${social ? `, @${social.username}` : ""})`, score, sections, "a senior brand strategist");
+  const compRead = await askJson(
+    competitiveSchema,
+    `Audit the competitive differentiation, trust architecture, and buyer-objection coverage of ${name}.
+Site summary: Promise="${reading.promise}". Audience="${reading.audience}". Proof found=${proof.map((p) => p.context).join("; ") || "none"}.
+${opts.brainContext?.archetype ? `Model: ${opts.brainContext.archetype} | Ticket size: ${opts.brainContext.ticketSize ?? "unknown"} | Sales motion: ${opts.brainContext.salesMotion ?? "unknown"}` : ""}
+${opts.brainContext?.objection ? `Known buyer objection: "${opts.brainContext.objection}"` : ""}
+${opts.brainContext?.competitors?.length ? `Competitors:\n${opts.brainContext.competitors.map((c) => `- ${c.name}: says "${c.says}" | gaps: ${c.gaps.join("; ")}`).join("\n")}` : "No competitor profiles saved yet."}
+Site text excerpt:\n${siteText.slice(0, 2600)}
+
+Return JSON:
+{
+  "differentiationScore": 1 to 10,
+  "vsCompetitors": "2 sentences on how sharp or generic their differentiation is vs category alternatives",
+  "trustSignals": ["up to 4 real trust signals present on the site (e.g. client logos, named quotes, metrics, press)"],
+  "missingTrust": ["up to 3 trust signals expected for this ticket size that are missing"],
+  "objectionGaps": ["up to 3 buyer doubts/objections the site leaves unanswered"]
+}`,
+    { job: "think", maxTokens: 1100, temperature: 0.3 },
+  ).catch(() => null);
+
+  if (compRead) {
+    sec("trust", "Trust & Differentiation", "Whether proof, credibility signals, and differentiation justify choosing you over competitors.", [
+      {
+        id: "differentiation",
+        title: "Clear wedge against alternatives",
+        status: compRead.differentiationScore >= 7 ? "pass" : compRead.differentiationScore >= 5 ? "warn" : "fail",
+        impact: "high",
+        value: `${compRead.differentiationScore}/10`,
+        detail: compRead.vsCompetitors || "Positioning reads close to category defaults.",
+        fix: compRead.differentiationScore < 7 ? "Lead with a concrete point of difference competitors cannot honestly claim." : undefined,
+      },
+      {
+        id: "trust-signals",
+        title: "Trust signals fit ticket size",
+        status: compRead.missingTrust.length === 0 ? "pass" : compRead.trustSignals.length >= 2 ? "warn" : "fail",
+        impact: "high",
+        value: `${compRead.trustSignals.length} found`,
+        detail: compRead.trustSignals.length ? `Present: ${compRead.trustSignals.join(", ")}.` : "Few verifiable trust markers (case studies, named reviews, client proof) found.",
+        fix: compRead.missingTrust.length ? `Add ${compRead.missingTrust.join(", ")}.` : undefined,
+      },
+      {
+        id: "objection-coverage",
+        title: "Answers key buyer objections",
+        status: compRead.objectionGaps.length <= 1 ? "pass" : "warn",
+        impact: "medium",
+        detail: compRead.objectionGaps.length ? `Unanswered doubts: ${compRead.objectionGaps.join("; ")}.` : "Common buyer objections are addressed directly.",
+        fix: compRead.objectionGaps.length ? "Add a transparent FAQ / 'How it works' / comparison block answering these doubts directly." : undefined,
+      },
+    ]);
+  }
+
+  const finalWeights: Record<string, number> = { identity: 20, message: 25, trust: compRead ? 20 : 0, social: social ? 25 : 0, consistency: social ? 10 : 10 };
+  const finalCounted = sections.filter((s) => finalWeights[s.id]);
+  const finalScore = Math.round(finalCounted.reduce((s, x) => s + x.score * finalWeights[x.id], 0) / finalCounted.reduce((s, x) => s + finalWeights[x.id], 0));
+
+  const { summary, fixes } = await summarise(`${name} (${host}${social ? `, @${social.username}` : ""})`, finalScore, sections, "a senior brand strategist");
 
   const strategy = await askJson(strategySchema,
     `You are a senior brand and content strategist. Build a practical plan for ${name}.
@@ -290,7 +361,7 @@ Return JSON exactly like:
     host,
     instagram: social?.username ?? opts.instagram?.handle,
     checkedAt: new Date().toISOString(),
-    score,
+    score: finalScore,
     summary,
     sections,
     topFixes: fixes,
@@ -299,5 +370,6 @@ Return JSON exactly like:
     social,
     socialNote: ig.error || undefined,
     strategy: strategy && (strategy.pillars.length || strategy.quickWins.length) ? strategy : null,
+    competitive: compRead ?? undefined,
   };
 }

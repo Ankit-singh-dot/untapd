@@ -1,41 +1,80 @@
 import Link from "next/link";
 import { PageHead, Section } from "@/components/app/kit";
-import { startBrandAudit, startSeoAudit } from "@/lib/actions";
+import { startBranchAudit, startBrandAudit, startSeoAudit, startSocialAudit } from "@/lib/actions";
 import { getWorkspace } from "@/lib/auth";
 import { scoreWord } from "@/lib/audit/types";
 import { prisma } from "@/lib/prisma";
 import { getTimeZone, showDay } from "@/lib/time";
-import { AuditStart } from "./forms";
+import type { BrandProfile, ScanSummary } from "@/lib/types";
+import { extractSocialHandles } from "@/lib/brand-brain";
+import { AuditStart, BranchAuditForm, SocialAuditForm } from "./forms";
 
-// Audits read a whole site, Google's speed test and Instagram, and the actions run on this page.
 export const maxDuration = 300;
 
-const KIND = { seo: "SEO audit", brand: "Brand audit" } as Record<string, string>;
+const KIND: Record<string, string> = {
+  seo: "SEO & AEO audit",
+  brand: "Brand audit",
+  social: "Social audit",
+  branch: "Branch & local audit",
+};
 
 export default async function AuditsPage() {
   const w = await getWorkspace();
   const tz = await getTimeZone();
-  const [reports, ig] = await Promise.all([
+  const [reports, integrations, branchCount] = await Promise.all([
     prisma.report.findMany({ where: { workspaceId: w.id }, orderBy: { createdAt: "desc" }, take: 40, select: { id: true, kind: true, target: true, score: true, createdAt: true } }),
-    prisma.integration.findFirst({ where: { workspaceId: w.id, platform: "INSTAGRAM", isConnected: true }, select: { accountName: true } }),
+    prisma.integration.findMany({ where: { workspaceId: w.id, isConnected: true }, select: { platform: true, accountName: true } }),
+    prisma.branch.count({ where: { workspaceId: w.id } }),
   ]);
+  const ig = integrations.find((i) => i.platform === "INSTAGRAM");
+  const connectedSocial = integrations
+    .filter((i) => ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "YOUTUBE"].includes(i.platform))
+    .map((i) => ({ platform: i.platform, accountName: i.accountName ?? "Connected" }));
   const site = w.websiteUrl ?? "";
+  const profile = w.brandProfile as unknown as BrandProfile | null;
+  const scan = w.scan as unknown as ScanSummary | null;
+  const inferred = extractSocialHandles(scan?.socials ?? []);
+  const handles = {
+    instagram: profile?.socialHandles?.instagram || ig?.accountName || inferred.instagram,
+    linkedin: profile?.socialHandles?.linkedin || inferred.linkedin,
+    youtube: profile?.socialHandles?.youtube || inferred.youtube,
+    twitter: profile?.socialHandles?.twitter || inferred.twitter,
+    facebook: profile?.socialHandles?.facebook || inferred.facebook,
+  };
+
   return (
     <div className="space-y-14">
-      <PageHead title="Audits">A full check of your website and Instagram, with what to fix first and a plan to grow. Run one on your own brand or on a competitor. Each report can be downloaded as a PDF.</PageHead>
+      <PageHead
+        title="Audits"
+        action={<Link href="/app/brand-kit#branches" className="btn btn-line">Manage branches &amp; handles</Link>}
+      >
+        Diagnose your Brand, Social channels, Branches, and SEO/AEO before you spend time or budget. Every report turns directly into GTM tasks, copy fixes, and calendar sprints.
+      </PageHead>
+
       <div className="grid gap-x-12 gap-y-14 lg:grid-cols-2">
-        <Section title="SEO audit">
-          <p className="quiet mb-6 leading-relaxed">On-page, meta data, technical and speed, keywords, AI and LLM search, robots.txt and sitemap, and off-page signals. 30 seconds to 2 minutes, mostly waiting on Google&rsquo;s speed test.</p>
+        <Section title="Brand audit">
+          <p className="quiet mb-6 leading-relaxed">Visual identity, message clarity, competitive wedge vs saved competitors, trust proof, buyer objection gaps, and Instagram consistency.</p>
+          <AuditStart kind="brand" action={startBrandAudit} website={site} instagram={handles.instagram ?? ""} />
+        </Section>
+
+        <Section title="Social audit">
+          <p className="quiet mb-6 leading-relaxed">Pulls live Instagram posts &amp; visual grid, Facebook Page &amp; Meta Ads, LinkedIn signals, or uploaded CSV/XLSX exports &amp; screenshots—then outputs a channel scorecard, post autopsy, bio rewrites, and 14-day sprint.</p>
+          <SocialAuditForm action={startSocialAudit} handles={handles} connected={connectedSocial} />
+        </Section>
+
+        <Section title="Branch & local audit">
+          <p className="quiet mb-6 leading-relaxed">Location-by-location check: NAP consistency, LocalBusiness schema, city SEO, booking CTAs, and Google rating/review themes across branches.</p>
+          <BranchAuditForm action={startBranchAudit} branchCount={branchCount} website={site} />
+        </Section>
+
+        <Section title="SEO & AEO audit">
+          <p className="quiet mb-6 leading-relaxed">On-page structure, metadata, Google mobile speed, broken links, keyword gaps, AI crawlers (GPTBot, ClaudeBot, llms.txt), and domain signals.</p>
           <AuditStart kind="seo" action={startSeoAudit} website={site} />
         </Section>
-        <Section title="Brand audit">
-          <p className="quiet mb-6 leading-relaxed">Your logo, colours, fonts, pictures and message, your Instagram posting and engagement, how well they match, and a 30-day strategy. About 40 seconds.</p>
-          <AuditStart kind="brand" action={startBrandAudit} website={site} instagram={ig?.accountName ?? ""} />
-          {!ig && <p className="quiet mt-4 text-[0.9375rem]"><Link href="/app/integrations" className="text-ink underline underline-offset-4">Connect Instagram</Link> to include it.</p>}
-        </Section>
       </div>
+
       {reports.length > 0 && (
-        <Section title="Reports" aside={reports.length}>
+        <Section title="Audit history" aside={reports.length}>
           <ul>
             {reports.map((r) => (
               <li key={r.id} className="border-t border-ink/10 first:border-t-0">
